@@ -35,7 +35,7 @@ import { checkedBox, summarizeRoutes } from "./routesInBox.js"
 import { addUnplacedMembers, assignMembers, isStopRole, typedId } from "./stops.js"
 import { effectiveTagChanges, getRouteType, nameOrRefOf } from "./tags.js"
 import { TtlCache } from "./ttlCache.js"
-import { WAY_ROLES, relationTurnNodes, withTurnNodes } from "./turnPoints.js"
+import { WAY_ROLES, relationTurnNodes, withMiniRoundabouts, withTurnNodes } from "./turnPoints.js"
 import { checkForIssues, checkSplitRelations } from "./warnings.js"
 
 // The first and the last way of the relation that were downloaded, as the
@@ -332,7 +332,7 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
 
         const turnNodes = new Set(model.turnNodes)
 
-        const members = new Map()
+        let members = new Map()
         const given = [] // every way, in the order given
         // ways may also be a Map or a list of entries, which keep their order
         const entries = model.ways instanceof Map || Array.isArray(model.ways) ? [...model.ways] : Object.entries(model.ways)
@@ -346,6 +346,7 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
             if (way.member) members.set(way.id, way)
             given.push(way)
         }
+        members = withMiniRoundabouts(members)
         assert(entries.some(([id]) => String(id) === startWayId), "Start way not in ways")
         assert(entries.some(([id]) => String(id) === stopWayId), "Stop way not in ways")
         assert(members.size > 0, "No ways are members of the relation")

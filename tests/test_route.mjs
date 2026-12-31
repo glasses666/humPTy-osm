@@ -1930,24 +1930,105 @@ for (const [source, settings] of SOURCES) {
         }
     })
 
-    test(`${source}: a no_u_turn applies only at its specified approach and can exempt buses`, async () => {
-        for (const [tags, allowsTurn] of [[{}, false], [{ except: "bus" }, true], [{ except: "psv" }, true], [{ "restriction:bus": "no_u_turn", except: "bus" }, false]]) {
-            const definition = outAndBackAt({ highway: "mini_roundabout" })
-            definition.ways[12] = { nodes: [3, 4], tags: ROAD }
+    test(`${source}: a no_u_turn does not stop the route from turning around for a stop, and gives a warning`, async () => {
+        const noUTurn = (way, tags = {}) => ({
+            tags: { type: "restriction", restriction: "no_u_turn", ...tags },
+            members: [["way", way, "from"], ["node", 3, "via"], ["way", way, "to"]],
+        })
+        // where the map lets the route turn around, and where the relation does
+        const definitions = [...["turning_circle", "turning_loop", "mini_roundabout"].map((highway) => outAndBackAt({ highway })), outAndBackAt({})]
+        definitions.at(-1).relations[1].members.splice(4, 0, ["way", 11, ""])
+        for (const definition of definitions) {
+            // another road at the turn, which is not on the route
             definition.nodes[4] = at(2, 1)
-            definition.relations[2] = {
-                tags: { type: "restriction", restriction: "no_u_turn", ...tags },
-                members: [["way", 11, "from"], ["node", 3, "via"], ["way", 11, "to"]],
-            }
+            definition.ways[12] = { nodes: [3, 4], tags: ROAD }
+            for (const [restriction, broken] of [
+                [noUTurn(11), true],
+                [noUTurn(11, { "restriction:bus": "no_u_turn", except: "bus" }), true],
+                [noUTurn(11, { except: "bus" }), false],
+                [noUTurn(11, { except: "psv" }), false],
+                [noUTurn(12), false],
+            ]) {
+                definition.relations[2] = restriction
+                const { engine, query } = await load(definition, settings)
+                const route = await outAndBackRoute(engine, query)
 
-            const { engine, query } = await load(definition, settings)
-            const route = await outAndBackRoute(engine, query)
-            assert.equal(query.ways["11"].turn_in_place_end, allowsTurn)
-            assert.equal(query.ways["12"].turn_in_place_start, true)
-            assert.deepEqual(wayIds(route), allowsTurn ? ["10", "11", "11", "10"] : ["10"])
+                assert.deepEqual(wayIds(route), ["10", "11", "11", "10"])
+                assert.deepEqual(route.busStops.map((c) => c.platform.name), ["Out", "Back"])
+                assert.deepEqual(
+                    route.warnings.filter((w) => w.code.startsWith("turn_")).map((w) => [w.code, w.extra, w.ways, w.at]),
+                    broken ? [["turn_restriction_broken", [2], ["11"], at(2)]] : [],
+                )
+            }
         }
     })
+
+    test(`${source}: a no_u_turn that keeps the route off a way without a stop is named with it`, async () => {
+        const definition = outAndBackAt({ highway: "mini_roundabout" })
+        delete definition.nodes[101]
+        delete definition.nodeTags[101]
+        definition.relations[1].members.shift()
+        const free = await load(definition, settings)
+        assert.deepEqual(wayIds(await outAndBackRoute(free.engine, free.query)), ["10", "11", "11", "10"])
+
+        definition.relations[2] = {
+            tags: { type: "restriction", restriction: "no_u_turn" },
+            members: [["way", 11, "from"], ["node", 3, "via"], ["way", 11, "to"]],
+        }
+        const { engine, query } = await load(definition, settings)
+        const route = await outAndBackRoute(engine, query)
+        assert.deepEqual(wayIds(route), ["10"])
+        assert.deepEqual(route.warnings.find((w) => w.code === "ways_not_used").extra, ["11"])
+        assert.deepEqual(
+            route.warnings.filter((w) => w.code.startsWith("turn_")).map((w) => [w.code, w.extra, w.ways, w.at]),
+            [["turn_restriction_avoided", [2], ["11"], at(2)]],
+        )
+    })
 }
+
+test("a mini-roundabout that the route drives through is not a place to turn around", async () => {
+    // From way 10 through the mini-roundabout at node 2 and along way 11, round
+    // a loop (ways 12 and 13) for a stop and back through node 2, then along
+    // way 11 again and out by way 14. Driving the loop the other way round and
+    // turning at node 2 would repeat nothing, and so would be the better path.
+    //
+    //   4 ---13--- 2(mini) --10-- 1
+    //   |          | 11
+    //   +---12---- 3 --14-- 5
+    const { engine, query } = await load({
+        nodes: { 1: at(2, 1), 2: at(1, 1), 3: at(1, 0), 4: at(0, 1), 5: at(2, 0), 6: at(0, 0), 101: at(1.5, 1.1), 102: at(0.5, 0.1) },
+        nodeTags: { 2: { highway: "mini_roundabout" }, 101: PLATFORM("Street"), 102: PLATFORM("Loop") },
+        ways: {
+            10: { nodes: [1, 2], tags: ROAD },
+            11: { nodes: [2, 3], tags: ROAD },
+            12: { nodes: [3, 6, 4], tags: ROAD },
+            13: { nodes: [4, 2], tags: ROAD },
+            14: { nodes: [3, 5], tags: ROAD },
+        },
+        relations: { 1: { tags: ROUTE_TAGS, members: [["node", 101, "platform"], ["node", 102, "platform"], ...[10, 11, 12, 13, 11, 14].map((id) => ["way", id, ""])] } },
+    })
+    const route = await engine.call("calc_route", calcInput(1, query))
+
+    assert.deepEqual(wayIds(route), ["10", "11", "12", "13", "11", "14"])
+    assert.deepEqual(
+        route.ways.map((w) => w.reversed_latLngs),
+        [false, false, false, false, false, false],
+    )
+    assert.deepEqual(messages(route), [])
+})
+
+test("a mini-roundabout is a place to turn around where no other way of the route leads on", async () => {
+    // way 12 meets way 11 at the mini-roundabout: not on the route, then on it but one-way towards it
+    for (const [tags, member] of [[ROAD, false], [{ ...ROAD, oneway: "yes" }, true]]) {
+        const definition = outAndBackAt({ highway: "mini_roundabout" })
+        definition.nodes[4] = at(2, 1)
+        definition.ways[12] = { nodes: [4, 3], tags }
+        if (member) definition.relations[1].members.push(["way", 12, ""])
+        const { engine, query } = await load(definition)
+        const route = await outAndBackRoute(engine, query)
+        assert.deepEqual(wayIds(route), ["10", "11", "11", "10"])
+    }
+})
 
 // https://github.com/watmildon/humPTy-osm/issues/18
 test("a split way out to a turning circle is listed out and back", async () => {

@@ -2,19 +2,25 @@
 // along the way it came by, which is then listed twice, out and back
 // (https://github.com/watmildon/humPTy-osm/issues/66).
 //
-// The map gives some of them: a node tagged highway=turning_circle, for which
-// the download sets turn_in_place_start or turn_in_place_end on the pieces
-// that end there (see overpass.js). But a bus also turns round at a junction,
-// in a yard, or at the end of a road with nothing mapped on it, and only
-// someone who knows the route can say where. So the others are chosen: by the
-// user, and before that by the relation, which lists a way twice in a row
-// where the route drives it out and back.
+// The map gives some of them: a node tagged highway=turning_circle, or for a
+// bus or trolleybus route highway=turning_loop, for which the download sets
+// turn_in_place_start or turn_in_place_end on the pieces that end there (see
+// overpass.js). A bus can turn round at a highway=mini_roundabout too, but
+// many of those are junctions that it drives through. So one counts only where
+// the route has no other way to take (see withMiniRoundabouts); the download
+// sets mini_roundabout_start or mini_roundabout_end.
+//
+// But a bus also turns round at a junction, in a yard, or at the end of a road
+// with nothing mapped on it, and only someone who knows the route can say
+// where. So the others are chosen: by the user, and before that by the
+// relation, which lists a way twice in a row where the route drives it out and
+// back.
 //
 // A turn-round point is the id of an OSM node. It does something where a
 // piece of a way on the route ends at that node: the search may turn round
-// there, as at a turning circle, and does when that makes the better route
-// (see route.js). Node ids stay what they are when more map cuts the ways
-// into other pieces.
+// there, as at a turning circle or loop, and does when that makes the better
+// route (see route.js). Node ids stay what they are when more map cuts the
+// ways into other pieces.
 
 // The roles of a way that the route drives on.
 export const WAY_ROLES = ["", "forward", "backward", "route"]
@@ -64,4 +70,22 @@ export const withTurnNodes = (way, turnNodes) => {
     const end = turnNodes.has(way.nodes.at(-1))
     if ((!start || way.turn_in_place_start) && (!end || way.turn_in_place_end)) return way
     return { ...way, turn_in_place_start: way.turn_in_place_start || start, turn_in_place_end: way.turn_in_place_end || end }
+}
+
+// The members as the search is to read them: a piece that ends at a
+// mini-roundabout can be turned on there when no other member can be taken
+// from there. ways: Map of piece id -> piece, the members only.
+export const withMiniRoundabouts = (ways) => {
+    const leadsOn = (way, node) =>
+        way.connectedTo.some((id) => {
+            const other = ways.get(id)
+            return other && ((other.nodes[0] === node && other.oneway !== -1) || (other.nodes.at(-1) === node && other.oneway !== 1))
+        })
+
+    const turnNodes = new Set()
+    for (const way of ways.values()) {
+        if (way.mini_roundabout_start && !leadsOn(way, way.nodes[0])) turnNodes.add(way.nodes[0])
+        if (way.mini_roundabout_end && !leadsOn(way, way.nodes.at(-1))) turnNodes.add(way.nodes.at(-1))
+    }
+    return new Map([...ways].map(([id, way]) => [id, withTurnNodes(way, turnNodes)]))
 }

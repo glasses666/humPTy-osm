@@ -51,6 +51,8 @@ const RESTRICTIONS_OUT = ".t out body qt;.t out count;"
 // railway=tram_stop.
 export const TRAM_TRACK = ["tram", "light_rail"]
 
+// The highway tags of the nodes where a route of this type can turn round (see
+// turnPoints.js).
 export const turnInPlaceHighways = (routeType) => routeType === "bus" ? ["turning_circle", "turning_loop", "mini_roundabout"] : ["turning_circle"]
 
 // Parts, each ended by a count: ways, their nodes, turn-round nodes, stops and
@@ -264,9 +266,14 @@ const splitWayOnIntersection = (way, nodeCounts) => {
 
 // Cuts the ways at the nodes they share. Returns:
 //   pieces: the ways' pieces, with "id" and "nodes" replaced, and turnInPlaceStart/End
+//     and miniRoundaboutStart/End
 //   connectedTo: Map of piece id -> Set of the piece ids it shares a node with
 //   idMap: Map of OSM way id -> piece ids, in order
+// turnInPlaceNodes: Map of node id -> its highway tag, one of turnInPlaceHighways
 const organizeWays = (ways, turnInPlaceNodes) => {
+    const isMiniRoundabout = (node) => turnInPlaceNodes.get(node) === "mini_roundabout"
+    const isTurnInPlace = (node) => turnInPlaceNodes.has(node) && !isMiniRoundabout(node)
+
     const nodeCounts = new Map()
     for (const way of ways) for (const node of way.nodes) nodeCounts.set(node, (nodeCounts.get(node) ?? 0) + 1)
 
@@ -286,8 +293,10 @@ const organizeWays = (ways, turnInPlaceNodes) => {
                 ...way,
                 id: id,
                 nodes: segment,
-                turnInPlaceStart: turnInPlaceNodes.has(segment[0]),
-                turnInPlaceEnd: turnInPlaceNodes.has(segment[segment.length - 1]),
+                turnInPlaceStart: isTurnInPlace(segment[0]),
+                turnInPlaceEnd: isTurnInPlace(segment[segment.length - 1]),
+                miniRoundaboutStart: isMiniRoundabout(segment[0]),
+                miniRoundaboutEnd: isMiniRoundabout(segment[segment.length - 1]),
             })
             pieceIds.push(id)
             connectedTo.set(id, new Set())
@@ -573,6 +582,8 @@ export class Overpass {
                 connectedTo: [...connectedTo.get(piece.id)],
                 turn_in_place_start: piece.turnInPlaceStart,
                 turn_in_place_end: piece.turnInPlaceEnd,
+                mini_roundabout_start: piece.miniRoundaboutStart,
+                mini_roundabout_end: piece.miniRoundaboutEnd,
                 length: length,
                 midpoint: midpoint,
             })
@@ -614,14 +625,7 @@ export class Overpass {
         const downloadTriggers = getDownloadTriggers(bbs, cells, ways)
 
         // the eighth list: there is none for a tram route
-        const restrictions = buildTurnRestrictions(preprocessElements(elementsSplit[7] ?? []), ways, idMap, ([pieceId, forward], nodeId) => {
-            // Keep the original turning-circle behavior. At a newly supported
-            // node, disable only the approach named by an applicable no U-turn.
-            if (!turnInPlaceNodes.has(nodeId) || turnInPlaceNodes.get(nodeId) === "turning_circle") return
-            const way = ways.get(pieceId)
-            if (forward) way.turn_in_place_end = false
-            else way.turn_in_place_start = false
-        })
+        const restrictions = buildTurnRestrictions(preprocessElements(elementsSplit[7] ?? []), ways, idMap)
 
         return { bounds, downloadHistory, downloadTriggers, ways, idMap, stopCollections, restrictions }
     }
