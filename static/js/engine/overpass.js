@@ -51,7 +51,9 @@ const RESTRICTIONS_OUT = ".t out body qt;.t out count;"
 // railway=tram_stop.
 export const TRAM_TRACK = ["tram", "light_rail"]
 
-// Parts, each ended by a count: ways, their nodes, turning circles, stops and
+export const turnInPlaceHighways = (routeType) => routeType === "bus" ? ["turning_circle", "turning_loop", "mini_roundabout"] : ["turning_circle"]
+
+// Parts, each ended by a count: ways, their nodes, turn-round nodes, stops and
 // platforms, stop areas, stop area platforms, stop area stop positions. For a
 // bus route there is an eighth: the turn restrictions of the ways (see
 // turnRestrictions.js), which are picked up while the ways are at hand, and
@@ -86,6 +88,7 @@ export const buildQuery = (cellBbs, cellBbsExpanded, timeout, routeType) => {
             "out tags center qt;"
     } else throw new Error(`Unsupported route type '${routeType}'`)
 
+    const turnHighways = turnInPlaceHighways(routeType)
     return (
         `[out:json][timeout:${timeout}];` +
         `(${each(cellBbs, waysFilter)});` +
@@ -95,7 +98,7 @@ export const buildQuery = (cellBbs, cellBbsExpanded, timeout, routeType) => {
         ">;" +
         "out skel qt;" +
         "out count;" +
-        `(${each(cellBbs, (bb) => `node[highway=turning_circle](${bb});`)});` +
+        `(${each(cellBbs, (bb) => turnHighways.map((tag) => `node[highway=${tag}](${bb});`).join(""))});` +
         "out tags qt;" +
         "out count;" +
         each(cellBbsExpanded, stopsFilter) +
@@ -549,7 +552,7 @@ export class Overpass {
             (e) => isRoutable(e.tags, routeType) || (memberWays.has(e.id) && isRoutableMember(e.tags, routeType)),
         )
         const nodesMap = new Map(nodeElements.map((e) => [e.id, e]))
-        const turnInPlaceNodes = new Set(turnInPlaceElements.map((e) => e.id))
+        const turnInPlaceNodes = new Map(turnInPlaceElements.map((e) => [e.id, e.tags?.highway]))
 
         const { pieces, connectedTo, idMap } = organizeWays(roadElements, turnInPlaceNodes)
 
@@ -611,7 +614,14 @@ export class Overpass {
         const downloadTriggers = getDownloadTriggers(bbs, cells, ways)
 
         // the eighth list: there is none for a tram route
-        const restrictions = buildTurnRestrictions(preprocessElements(elementsSplit[7] ?? []), ways, idMap)
+        const restrictions = buildTurnRestrictions(preprocessElements(elementsSplit[7] ?? []), ways, idMap, ([pieceId, forward], nodeId) => {
+            // Keep the original turning-circle behavior. At a newly supported
+            // node, disable only the approach named by an applicable no U-turn.
+            if (!turnInPlaceNodes.has(nodeId) || turnInPlaceNodes.get(nodeId) === "turning_circle") return
+            const way = ways.get(pieceId)
+            if (forward) way.turn_in_place_end = false
+            else way.turn_in_place_start = false
+        })
 
         return { bounds, downloadHistory, downloadTriggers, ways, idMap, stopCollections, restrictions }
     }

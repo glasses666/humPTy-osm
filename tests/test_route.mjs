@@ -10,7 +10,7 @@ import { sortStopsOnPath } from "../static/js/engine/stopsOnPath.js"
 import { relationTurnNodes, withTurnNodes } from "../static/js/engine/turnPoints.js"
 import { parseXml } from "../static/js/engine/xml.js"
 import { calcInput } from "./support/calcInput.mjs"
-import { LAT, LON, PLATFORM, ROAD, ROUTE_TAGS, STEP, at, makeWorld, memberList, wayIds } from "./support/world.mjs"
+import { LAT, LON, PLATFORM, ROAD, ROUTE_TAGS, SOURCES, STEP, at, makeWorld, memberList, wayIds } from "./support/world.mjs"
 
 // A street running east along nodes 1-6, 100 m or so apart, with a side street
 // north from node 4 and another one south from node 3.
@@ -62,9 +62,10 @@ const street = (overrides = {}) => ({
     ...overrides,
 })
 
-const load = async (definition) => {
+const load = async (definition, settings = null) => {
     const world = makeWorld(definition)
     const engine = createEngine({ transport: world.transport })
+    if (settings) await engine.call("configure", settings)
     const query = await engine.call("query", { relationId: 1 })
     return { world, engine, query }
 }
@@ -1884,30 +1885,69 @@ test("the choice made in the editor overrides the rest, for the stop position an
     ])
 })
 
-test("a turning circle lets the route turn around", async () => {
-    // out along the street to a turning circle at node 3, and back
-    const { engine, query } = await load({
-        nodes: { 1: at(0), 2: at(1), 3: at(2), 101: at(1.5, -0.1), 102: at(0.5, 0.1) },
-        nodeTags: { 3: { highway: "turning_circle" }, 101: PLATFORM("Out"), 102: PLATFORM("Back") },
-        ways: { 10: { nodes: [1, 2], tags: ROAD }, 11: { nodes: [2, 3], tags: ROAD } },
-        relations: { 1: { tags: ROUTE_TAGS, members: [["node", 101, "platform"], ["node", 102, "platform"], ["way", 10, ""], ["way", 11, ""]] } },
-    })
-    assert.equal(query.ways["11"].turn_in_place_end, true)
-    const route = await engine.call("calc_route", { ...calcInput(1, query), startWay: "10", stopWay: "10" })
-
-    // way 11 is driven to its end and back, and listed out and back
-    assert.deepEqual(wayIds(route), ["10", "11", "11", "10"])
-    assert.deepEqual(
-        route.ways.map((w) => w.reversed_latLngs),
-        [false, false, true, true],
-    )
-    assert.deepEqual(memberList(route).slice(-4), ["way/10:", "way/11:", "way/11:", "way/10:"])
-    // each platform is passed on its own side of the street
-    assert.deepEqual(
-        route.busStops.map((c) => c.platform.name),
-        ["Out", "Back"],
-    )
+// Out to node 3, then back along the same street, serving a stop on each
+// side. The relation lists each way once, so the map must supply the turn.
+const outAndBackAt = (nodeTags) => ({
+    nodes: { 1: at(0), 2: at(1), 3: at(2), 101: at(1.5, -0.1), 102: at(0.5, 0.1) },
+    nodeTags: { 3: nodeTags, 101: PLATFORM("Out"), 102: PLATFORM("Back") },
+    ways: { 10: { nodes: [1, 2], tags: ROAD }, 11: { nodes: [2, 3], tags: ROAD } },
+    relations: { 1: { tags: ROUTE_TAGS, members: [["node", 101, "platform"], ["node", 102, "platform"], ["way", 10, ""], ["way", 11, ""]] } },
 })
+
+const outAndBackRoute = (engine, query) => engine.call("calc_route", { ...calcInput(1, query), startWay: "10", stopWay: "10" })
+
+for (const [source, settings] of SOURCES) {
+    for (const highway of ["turning_circle", "turning_loop", "mini_roundabout"]) {
+        test(`${source}: a ${highway} lets the route turn around`, async () => {
+            const { engine, query } = await load(outAndBackAt({ highway }), settings)
+            const route = await outAndBackRoute(engine, query)
+
+            assert.deepEqual(wayIds(route), ["10", "11", "11", "10"])
+            assert.deepEqual(
+                route.ways.map((w) => w.reversed_latLngs),
+                [false, false, true, true],
+            )
+            assert.deepEqual(memberList(route), [
+                "node/101:platform_entry_only",
+                "node/102:platform_exit_only",
+                "way/10:",
+                "way/11:",
+                "way/11:",
+                "way/10:",
+            ])
+            assert.deepEqual(route.busStops.map((c) => c.platform.name), ["Out", "Back"])
+            assert.deepEqual(messages(route), [])
+        })
+    }
+
+    test(`${source}: an untagged or one-way road is not driven back`, async () => {
+        for (const definition of [outAndBackAt({}), outAndBackAt({ highway: "mini_roundabout" })]) {
+            if (definition.nodeTags[3].highway) definition.ways[11].tags = { ...ROAD, oneway: "yes" }
+            const { engine, query } = await load(definition, settings)
+            const route = await outAndBackRoute(engine, query)
+            assert.deepEqual(wayIds(route), ["10"])
+            assert.deepEqual(route.busStops.map((c) => c.platform.name), ["Back"])
+        }
+    })
+
+    test(`${source}: a no_u_turn applies only at its specified approach and can exempt buses`, async () => {
+        for (const [tags, allowsTurn] of [[{}, false], [{ except: "bus" }, true], [{ except: "psv" }, true], [{ "restriction:bus": "no_u_turn", except: "bus" }, false]]) {
+            const definition = outAndBackAt({ highway: "mini_roundabout" })
+            definition.ways[12] = { nodes: [3, 4], tags: ROAD }
+            definition.nodes[4] = at(2, 1)
+            definition.relations[2] = {
+                tags: { type: "restriction", restriction: "no_u_turn", ...tags },
+                members: [["way", 11, "from"], ["node", 3, "via"], ["way", 11, "to"]],
+            }
+
+            const { engine, query } = await load(definition, settings)
+            const route = await outAndBackRoute(engine, query)
+            assert.equal(query.ways["11"].turn_in_place_end, allowsTurn)
+            assert.equal(query.ways["12"].turn_in_place_start, true)
+            assert.deepEqual(wayIds(route), allowsTurn ? ["10", "11", "11", "10"] : ["10"])
+        }
+    })
+}
 
 // https://github.com/watmildon/humPTy-osm/issues/18
 test("a split way out to a turning circle is listed out and back", async () => {
