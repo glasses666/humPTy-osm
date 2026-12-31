@@ -59,6 +59,24 @@ const besideWay = (pointRad, way) => {
     return { distance: best, beside, past }
 }
 
+// Where along a way a point is: the index of the closest segment, and how much
+// of that segment lies before the point. A point past an end of the way is as far
+// beyond it as it is from that end, so that of two such points the closer one is
+// the closer one along the way as well.
+const positionAlong = (pointRad, way) => {
+    const latLngsRad = way.latLngs.map(radiansPair)
+    let best = Infinity
+    let position = 0
+    for (let i = 0; i + 1 < latLngsRad.length; i++) {
+        const { distance, t } = segmentDistance(pointRad, latLngsRad[i], latLngsRad[i + 1])
+        if (distance >= best) continue
+        best = distance
+        if (i === 0 && t === 0) position = -distance
+        else position = i + t + (i + 2 === latLngsRad.length && t === 1 ? distance : 0)
+    }
+    return position
+}
+
 // How much farther from a platform than the closest way another way through
 // its stop position may be, and still be next to the stop (see
 // sortStopsOnPath): the two sides of a road, or a road and the one beside it
@@ -175,7 +193,7 @@ const interpolate = (startRad, stopRad, threshold) => {
 // route.js), so it needs them all. The closest way stays one of them: the
 // stop position is not always the platform's own, as stops.js pairs them by
 // name and distance.
-// -> [{ collection, sortIndex, neighborId, distanceFromNeighbor, rightHandSide, leftHandTraffic, also? }],
+// -> [{ collection, sortIndex, position, neighborId, distanceFromNeighbor, rightHandSide, leftHandTraffic, also? }],
 // in the order of the ways and along each way.
 export const sortStopsOnPath = (collections, ways, { alongStopPosition = false } = {}) => {
     if (collections.length === 0) return []
@@ -225,6 +243,7 @@ export const sortStopsOnPath = (collections, ways, { alongStopPosition = false }
         return {
             collection: collection,
             sortIndex: index,
+            position: positionAlong(collectionRad, way),
             neighborId: way.id,
             distanceFromNeighbor: distance,
             rightHandSide: rightHandSide,
@@ -261,5 +280,7 @@ export const sortStopsOnPath = (collections, ways, { alongStopPosition = false }
 
     // at the same place: a lone stop position before a lone platform
     const kind = ({ collection }) => (collection.stop && !collection.platform ? 0 : collection.platform && !collection.stop ? 2 : 1)
-    return result.sort((a, b) => a.sortIndex - b.sortIndex || kind(a) - kind(b))
+    // Stops up to `interpolateThreshold` apart can share a coordinate: their
+    // position tells which comes first (https://github.com/watmildon/humPTy-osm/issues/96).
+    return result.sort((a, b) => a.sortIndex - b.sortIndex || kind(a) - kind(b) || a.position - b.position)
 }

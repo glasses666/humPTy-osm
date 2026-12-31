@@ -278,13 +278,9 @@ const BESIDE_ROAD = 25 // meters
 const stopsOfOtherDirection = (route, collections, namesakes) => {
     const ways = new Map() // each once, though the route may drive it again
     const driven = new Set()
-    const firstStep = new Map() // way id -> [index on the route, forward]
-    const lastStep = new Map()
-    for (const [i, { way, reversed_latLngs }] of route.ways.entries()) {
+    for (const { way, reversed_latLngs } of route.ways) {
         ways.set(way.id, way)
         driven.add(`${way.id}:${!reversed_latLngs}`)
-        if (!firstStep.has(way.id)) firstStep.set(way.id, [i, !reversed_latLngs])
-        lastStep.set(way.id, [i, !reversed_latLngs])
     }
     const entriesOf = (list) => sortStopsOnPath(list, [...ways.values()], { alongStopPosition: true })
     const isServed = (entry) => [true, false].some((forward) => driven.has(`${entry.neighborId}:${forward}`) && isOnKerbSide(entry, forward))
@@ -298,17 +294,8 @@ const stopsOfOtherDirection = (route, collections, namesakes) => {
     )
     if (passedOnFarSide.length === 0) return []
 
-    // The stops at the ends, by where they are along the route: the order of
-    // the route's stops does not tell which of two along one way comes first.
-    const place = (entry, steps) => {
-        const [step, forward] = steps.get(entry.neighborId)
-        return [step, forward ? entry.sortIndex : -entry.sortIndex]
-    }
-    const compare = (a, b) => a[0] - b[0] || a[1] - b[1]
-    const first = entries.map((entry) => place(entry, firstStep)).sort(compare)[0]
-    const last = entries.map((entry) => place(entry, lastStep)).sort(compare).at(-1)
-    const ends = entries.filter((entry) => compare(place(entry, firstStep), first) === 0 || compare(place(entry, lastStep), last) === 0)
-    const isAtEnd = (entry) => ends.some((end) => keyOf(end) === keyOf(entry) || isSamePlace(end.collection, entry.collection))
+    const ends = [route.busStops[0], route.busStops.at(-1)].filter(Boolean)
+    const isAtEnd = ({ collection }) => ends.some((end) => typedId(bestOf(end)) === typedId(bestOf(collection)) || isSamePlace(end, collection))
     const farSide = passedOnFarSide.filter((entry) => !isAtEnd(entry))
 
     const isBus = !TRAM_TRACK.includes(route.tags.route)
