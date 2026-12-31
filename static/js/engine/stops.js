@@ -64,6 +64,43 @@ export const stopFromData = (data) => {
     }
 }
 
+// The name of a collection's place, for comparing: without case and
+// punctuation, and without its refs, which its two directions do not share.
+// "" when it has none.
+const placeName = (collection) => {
+    const name = [bestOf(collection), collection.stop].map((element) => element?.tags?.name?.trim()).find(Boolean)
+    return name ? normalizeName(name, { lower: true, special: true, whitespace: true }) : ""
+}
+
+// How far apart the stops for the two directions of a street can be.
+const NAMESAKE_DISTANCE = 150 // meters
+
+// Whether two collections have the same name, close to each other: two halves
+// or two bays of a stop, or the stops for its two directions.
+export const isSamePlace = (a, b) =>
+    placeName(a) !== "" && placeName(a) === placeName(b) && haversineDistance(bestOf(a).latLng, bestOf(b).latLng) <= NAMESAKE_DISTANCE
+
+// The stops with a platform that are not on the route, and have the name of
+// one that is, close to it: mostly the same place in the other direction. The
+// other bays of a station can be among them.
+export const findNamesakes = (collections) => {
+    const onRoute = collections.filter((c) => bestOf(c)?.member)
+    const memberKeys = new Set(onRoute.map((c) => typedId(bestOf(c))))
+    const byName = new Map()
+    for (const collection of onRoute) {
+        const name = placeName(collection)
+        if (name === "") continue
+        if (byName.has(name)) byName.get(name).push(collection)
+        else byName.set(name, [collection])
+    }
+    return collections.filter(
+        (c) =>
+            c.platform &&
+            !memberKeys.has(typedId(c.platform)) &&
+            byName.get(placeName(c))?.some((other) => haversineDistance(bestOf(other).latLng, c.platform.latLng) <= NAMESAKE_DISTANCE),
+    )
+}
+
 const isSubset = (a, b) => {
     for (const item of a) if (!b.has(item)) return false
     return true

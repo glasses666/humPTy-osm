@@ -5,7 +5,7 @@ import { entryExitEntry, stopEntry } from "./core/history.js"
 import { entryExitInEffect, isStopMember, stopElement, stopKeys, stopKindOf } from "./core/stops.js"
 import { routeRefsHtml, stopLabel } from "./core/text.js"
 import { memberSegmentBoxes, visibleStops } from "./core/visibility.js"
-import { WARNING_STOPS_FAR_AWAY, WARNING_STOPS_NOT_REACHED } from "./engine/codes.js"
+import { WARNING_STOPS_FAR_AWAY, WARNING_STOPS_FAR_SIDE, WARNING_STOPS_NOT_REACHED } from "./engine/codes.js"
 import { typedId } from "./engine/stops.js"
 import { setMapHandlers, showStops } from "./mapView.js"
 import { session } from "./session.js"
@@ -34,7 +34,7 @@ export const showCheckedStops = (keys) => {
 }
 
 // The stops that the warnings of the route name, as they name them ("node/104").
-const STOP_WARNINGS = [WARNING_STOPS_FAR_AWAY, WARNING_STOPS_NOT_REACHED]
+const STOP_WARNINGS = [WARNING_STOPS_FAR_AWAY, WARNING_STOPS_FAR_SIDE, WARNING_STOPS_NOT_REACHED]
 let warnedIds = new Set()
 
 // Each stop pin has a ring when it is checked off, and another when a warning names it.

@@ -304,14 +304,15 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
     }
 
     // Calculates the route through the member ways:
-    // { relationId, startWay, stopWay, ways: { id: way }, busStops: [collection], tags, loaded, restrictions, turnNodes, tagChanges? }
+    // { relationId, startWay, stopWay, ways: { id: way }, busStops: [collection], tags, loaded, restrictions, turnNodes, tagChanges?, namesakes? }
     // ways holds the members and the other pieces of their ways; busStops the
     // member stops, with the user's entry and exit choices; loaded, what was
     // loaded at all; restrictions, the turn restrictions of the member ways,
     // as query gave them; turnNodes, the nodes where the route may turn round
     // and drive back (see turnPoints.js); tags, the relation's tags with the
     // user's changes made, and tagChanges, those changes (see tags.js), which
-    // the route carries on to the osmChange (all as calcInput.js builds them).
+    // the route carries on to the osmChange; namesakes, the stops near those of
+    // the route with the same names, for a warning (all as calcInput.js builds them).
     // The route breaks a turn restriction only to reach its end or a member
     // stop, and then comes with a warning. Members of the relation
     // that were not loaded are kept as they are, where they are (see
@@ -414,6 +415,7 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
             restrictions,
             broken: found.brokenRestrictions ?? [],
             doubledBack: found.doubledBack ?? [],
+            namesakes: model.namesakes ?? [],
             stopped: found.stopped === true,
         })
         return route

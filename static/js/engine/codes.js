@@ -18,6 +18,10 @@ export const WARNING_WAYS_AFTER_END = "ways_after_end"
 export const WARNING_WAYS_BEFORE_START = "ways_before_start"
 export const WARNING_END_NOT_REACHED = "end_not_reached"
 export const WARNING_STOPS_FAR_AWAY = "stops_far_away" // extra: the ids of the stops
+// The route passes the stops only on the other side of the road, and there is
+// a sign that they are those of the other direction (see warnings.js). Low.
+// extra: the ids of the stops (https://github.com/watmildon/humPTy-osm/issues/91).
+export const WARNING_STOPS_FAR_SIDE = "stops_far_side"
 export const WARNING_STOPS_NOT_REACHED = "stops_not_reached" // extra: the ids of the stops
 export const WARNING_TOO_FEW_STOPS = "too_few_stops"
 export const WARNING_NOT_ROUNDTRIP = "not_roundtrip"

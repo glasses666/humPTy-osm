@@ -15,6 +15,7 @@ import {
     WARNING_ROUNDTRIP_VALUE,
     WARNING_SEARCH_STOPPED,
     WARNING_STOPS_FAR_AWAY,
+    WARNING_STOPS_FAR_SIDE,
     WARNING_STOPS_NOT_REACHED,
     WARNING_TAGS_REMOVED,
     WARNING_TOO_FEW_STOPS,
@@ -29,10 +30,11 @@ import {
 import { baseWayId } from "./elementId.js"
 import { latLngKey } from "./geo.js"
 import { normalizeName } from "./names.js"
+import { TRAM_TRACK } from "./overpass.js"
 import { relationLabel } from "./parentRelations.js"
 import { endsWhereItStarts, isRoundtrip } from "./relationBuilder.js"
-import { bestOf, isStopRole, typedId } from "./stops.js"
-import { sortStopsOnPath } from "./stopsOnPath.js"
+import { bestOf, isSamePlace, isStopRole, typedId } from "./stops.js"
+import { isClearlyOnFarSide, isOnKerbSide, sortStopsOnPath } from "./stopsOnPath.js"
 import { DESCRIPTIVE_KEYS, tagValue } from "./tags.js"
 import { WAY_ROLES } from "./turnPoints.js"
 
@@ -255,6 +257,68 @@ const waysDrivenLess = (route, relationMembers) => {
     return [...driven].filter(([id, { passes }]) => passes < (listed.get(id) ?? 0)).map(([, { piece }]) => piece)
 }
 
+// A platform this close to a road is beside it, and on one side of it. Farther
+// off it is in a station or a yard, or across another road.
+const BESIDE_ROAD = 25 // meters
+
+// The stops that are likely those of the other direction: the route only passes
+// them on the other side of the road. That alone says little: platforms between
+// the tracks, bus stations and stops on the left of a one-way street are right
+// as they are. So there has to be a sign as well:
+//   - the route could come the other way: a bus, on a road that is not one-way.
+//     A tram track says little, as trams have platforms on either side.
+//   - or there is a stop of the same name that is not on the route, and that
+//     the route passes on the kerb side. This one finds the stops on the other
+//     carriageway of a divided road.
+// And not where the route starts or ends: there one stop often serves both
+// directions, and a bus may turn round, or stand, on the other side.
+// The sides are read from the route, not from the search, which does not count
+// a stop that is passed on the way back from a U-turn.
+// namesakes: see stops.findNamesakes. -> the stops' ids ("node/104")
+const stopsOfOtherDirection = (route, collections, namesakes) => {
+    const ways = new Map() // each once, though the route may drive it again
+    const driven = new Set()
+    const firstStep = new Map() // way id -> [index on the route, forward]
+    const lastStep = new Map()
+    for (const [i, { way, reversed_latLngs }] of route.ways.entries()) {
+        ways.set(way.id, way)
+        driven.add(`${way.id}:${!reversed_latLngs}`)
+        if (!firstStep.has(way.id)) firstStep.set(way.id, [i, !reversed_latLngs])
+        lastStep.set(way.id, [i, !reversed_latLngs])
+    }
+    const entriesOf = (list) => sortStopsOnPath(list, [...ways.values()], { alongStopPosition: true })
+    const isServed = (entry) => [true, false].some((forward) => driven.has(`${entry.neighborId}:${forward}`) && isOnKerbSide(entry, forward))
+    const isBeside = (entry) => entry.distanceFromNeighbor <= BESIDE_ROAD
+    const keyOf = (entry) => typedId(bestOf(entry.collection))
+
+    const entries = entriesOf(collections)
+    const served = new Set(entries.filter(isServed).map(keyOf))
+    const passedOnFarSide = entries.filter(
+        (entry) => entry.collection.platform && !entry.also && !served.has(keyOf(entry)) && isClearlyOnFarSide(entry.collection.platform.latLng, route.latLngs),
+    )
+    if (passedOnFarSide.length === 0) return []
+
+    // The stops at the ends, by where they are along the route: the order of
+    // the route's stops does not tell which of two along one way comes first.
+    const place = (entry, steps) => {
+        const [step, forward] = steps.get(entry.neighborId)
+        return [step, forward ? entry.sortIndex : -entry.sortIndex]
+    }
+    const compare = (a, b) => a[0] - b[0] || a[1] - b[1]
+    const first = entries.map((entry) => place(entry, firstStep)).sort(compare)[0]
+    const last = entries.map((entry) => place(entry, lastStep)).sort(compare).at(-1)
+    const ends = entries.filter((entry) => compare(place(entry, firstStep), first) === 0 || compare(place(entry, lastStep), last) === 0)
+    const isAtEnd = (entry) => ends.some((end) => keyOf(end) === keyOf(entry) || isSamePlace(end.collection, entry.collection))
+    const farSide = passedOnFarSide.filter((entry) => !isAtEnd(entry))
+
+    const isBus = !TRAM_TRACK.includes(route.tags.route)
+    const nearSide = entriesOf(namesakes).filter((entry) => isBeside(entry) && isServed(entry)).map((entry) => entry.collection)
+    const likely = farSide.filter(
+        (entry) => (isBus && isBeside(entry) && ways.get(entry.neighborId).oneway === 0) || nearSide.some((other) => isSamePlace(entry.collection, other)),
+    )
+    return [...new Set(likely.map(keyOf))]
+}
+
 // Is the text in the name, as whole words?
 const isInName = (text, name) => {
     const [part, whole] = [text, name].map((value) => normalizeName(value, { lower: true, special: true, whitespace: true }))
@@ -325,7 +389,8 @@ const endTagsUnchanged = (route, collections, relationMembers, hiddenMembers) =>
 // them that were not loaded (see relationBuilder.keepHiddenMembers).
 // search: { restrictions: the turn restrictions the search was given, broken:
 // those the path breaks, doubledBack: the ways it drives out and back for no
-// stop, stopped: whether it gave up, all three as route.searchRoute gives them }
+// stop, stopped: whether it gave up, all three as route.searchRoute gives them;
+// namesakes: the stops off the route with the name of one on it }
 export const checkForIssues = (route, ways, endWayId, collections, relationMembers, hiddenMembers = [], search = {}) => {
     const warnings = []
     if (search.stopped)
@@ -377,6 +442,19 @@ export const checkForIssues = (route, ways, endWayId, collections, relationMembe
                 WARNING_STOPS_FAR_AWAY,
                 "Some stops are far away",
                 farAway.map((entry) => typedId(bestOf(entry.collection))),
+            ),
+        )
+
+    const farSide = stopsOfOtherDirection(route, collections, search.namesakes ?? [])
+    if (farSide.length > 0)
+        warnings.push(
+            warning(
+                SEVERITY_LOW,
+                WARNING_STOPS_FAR_SIDE,
+                farSide.length === 1
+                    ? "A stop is on the other side of the road. Check that it is not the one for the opposite direction."
+                    : "Some stops are on the other side of the road. Check that they are not the ones for the opposite direction.",
+                farSide,
             ),
         )
 

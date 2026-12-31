@@ -35,7 +35,7 @@
 // static/js/routeSearcher.js).
 import { degrees, haversineDistance, latLngKey, sameLatLng } from "./geo.js"
 import { bestOf, typedId } from "./stops.js"
-import { sortStopsOnPath } from "./stopsOnPath.js"
+import { isOnKerbSide, sortStopsOnPath } from "./stopsOnPath.js"
 
 const MAX_PATH_LENGTH_FACTOR = 2.2
 
@@ -207,13 +207,12 @@ export const selectNeighbors = (node) => {
 }
 
 // The stops along a way in the direction of travel: [on the kerb side, on the
-// other side]. The kerb is on the right, or on the left where traffic keeps
-// to the left.
+// other side].
 const stopsAt = (node, stopsByWay) => {
     const visited = []
     const almostVisited = []
     for (const entry of stopsByWay.get(node.way.id) ?? []) {
-        if (entry.rightHandSide === null || node.isStart === (entry.rightHandSide !== entry.leftHandTraffic)) visited.push(entry)
+        if (isOnKerbSide(entry, node.isStart)) visited.push(entry)
         else almostVisited.push(entry)
     }
     if (!node.isStart) {

@@ -20,6 +20,7 @@ import {
     WARNING_RELATION_INVALID,
     WARNING_RELATION_NOT_UPDATED,
     WARNING_STOPS_FAR_AWAY,
+    WARNING_STOPS_FAR_SIDE,
     WARNING_STOPS_NOT_REACHED,
     WARNING_TURN_RESTRICTION_AVOIDED,
     WARNING_TURN_RESTRICTION_BROKEN,
@@ -229,7 +230,7 @@ const processRouteWarnings = (data) => {
             child.querySelector("button.primary").onclick = () => showWay(warning.extra[0], 17)
 
             editWarnings.appendChild(child)
-        } else if ((warning.code === WARNING_STOPS_FAR_AWAY || warning.code === WARNING_STOPS_NOT_REACHED) && warning.extra.length > 0) {
+        } else if ([WARNING_STOPS_FAR_AWAY, WARNING_STOPS_FAR_SIDE, WARNING_STOPS_NOT_REACHED].includes(warning.code) && warning.extra.length > 0) {
             const child = warningCard(severityText, message, SHOW_ME)
 
             child.querySelector("button.primary").onclick = () => {

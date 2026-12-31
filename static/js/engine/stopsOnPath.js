@@ -13,6 +13,11 @@ const isRightHandSide = (start, end, test) => {
     return v1[0] * v2[1] - v1[1] * v2[0] > 0
 }
 
+// Whether a stop is on the kerb side of a way that is driven forwards, or
+// backwards: on the right, or on the left where traffic keeps to the left. True
+// when the way does not tell its side. entry: as sortStopsOnPath gives it.
+export const isOnKerbSide = (entry, forward) => entry.rightHandSide === null || forward === (entry.rightHandSide !== entry.leftHandTraffic)
+
 // The closest point of the segment from a to b to a point: { distance in
 // metres, t: where it is, 0 at a and 1 at b, past: how many metres beyond a or
 // b the point is, along the line of the segment, 0 when it is between them }.
@@ -60,6 +65,34 @@ const besideWay = (pointRad, way) => {
 // at a junction, are a few metres apart. Ways farther off are next to some
 // other stop, or the stop position is not the platform's own.
 const ALSO_NEXT_TO = 5 // metres
+
+// How much farther from a stop than the closest part of the route another part
+// may be, for the stop to be at the corner between them and not past it.
+const AT_CORNER = 3 // meters
+
+// Whether a route clearly passes a stop on the other side of the road only.
+// Not where the side depends on which part of the route is asked: at a corner,
+// a stop can be on the right of the road the route comes along and on the left
+// of the one it turns into. A part that has the stop more ahead of it (or
+// behind it) than beside it does not say.
+// latLngs: the route's points in the order it drives them.
+export const isClearlyOnFarSide = (latLng, latLngs) => {
+    const point = radiansPair(latLng)
+    const line = latLngs.map(radiansPair)
+    const segments = []
+    for (let i = 0; i + 1 < line.length; i++)
+        if (!sameLatLng(line[i], line[i + 1])) segments.push({ start: line[i], end: line[i + 1], ...segmentDistance(point, line[i], line[i + 1]) })
+    if (segments.length === 0) return false
+
+    const closest = Math.min(...segments.map(({ distance }) => distance))
+    const kerbIsRight = !isLeftHandTraffic(latLng)
+    return segments.every(({ start, end, distance, past }) => {
+        // less than 45 degrees off the line of the segment, seen from its end
+        if (distance > closest + AT_CORNER || past > distance * Math.SQRT1_2) return true
+        const right = isRightHandSide(start, end, point)
+        return right !== null && right !== kerbIsRight
+    })
+}
 
 // The way closest to a point, and its coordinate closest to the point.
 //
