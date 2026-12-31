@@ -135,6 +135,32 @@ const hasWords = (name, other) => {
 // Whether another name has the words of a name in another order.
 const reordered = (name, other) => hasWords(name, other) && !wordsInOrder(name, other)
 
+// The local_ref of a stop, such as the letter of a London stop or the number
+// of a bay. A stop position that serves two platforms can have both: "A;B".
+const localRefsOf = (stop) =>
+    (stop.tags.local_ref ?? "")
+        .split(";")
+        .map((ref) => normalizeName(ref, { lower: true, special: true, number: true, whitespace: true }))
+        .filter(Boolean)
+
+// How the local_refs of the platforms in one group go with those of the stop
+// positions in another, and the other way round: "same" when some are the
+// same, "different" when any platform and stop position have none in common,
+// null when they do not say.
+// (https://github.com/watmildon/humPTy-osm/issues/75)
+const compareLocalRefs = (group, other) => {
+    let result = null
+    for (const a of group)
+        for (const b of other) {
+            if (a.public_transport === b.public_transport) continue
+            const [refs, otherRefs] = [localRefsOf(a), localRefsOf(b)]
+            if (refs.length === 0 || otherRefs.length === 0) continue
+            if (!refs.some((ref) => otherRefs.includes(ref))) return "different"
+            result = "same"
+        }
+    return result
+}
+
 // For each primary element, the element that goes with it (or null).
 const assign = (primary, elements, allowElementReuse) => {
     const none = () => primary.map(() => null)
@@ -209,20 +235,33 @@ export const buildStopCollections = (stops, memberKeys = new Set()) => {
             // that match equally well, the ones with its words in its order
             // come first. The order in which names expand goes by the five
             // best matches as they are.
-            // -> [[key, the names it may expand into, their total score]]
+            // A name never expands into one with another local_ref, however
+            // alike they are: "Markham Street KN" and "Markham Street KB" are
+            // the two sides of the street. Those with the same local_ref find
+            // each other first, all the matches there are, so that no other
+            // name takes the place.
+            // -> [[key, the names it may expand into, their total score, all the matches]]
             const expandData = keys.map((key) => {
                 const matches = extract(key, keys, { scoreCutoff: 89, limit: null })
                 const total = matches.slice(0, 5).reduce((sum, t) => sum + t[1], 0)
                 // stable: otherwise as extract orders them
                 matches.sort((a, b) => b[1] - a[1] || reordered(key, a[0]) - reordered(key, b[0]))
-                return [key, matches.slice(0, 5), total]
+                return [key, matches.slice(0, 5), total, matches]
             })
             // highest total score first, then the shortest name
             expandData.sort((a, b) => b[2] - a[2] || Array.from(a[0]).length - Array.from(b[0]).length)
 
-            for (const [expandKey, matches] of expandData) {
+            // One with several local_refs goes first: it belongs to each of them.
+            const refCount = ([key]) => new Set(nameGroups.get(key).flatMap(localRefsOf)).size
+            const expansions = [
+                ...[...expandData].sort((a, b) => refCount(b) - refCount(a)).map(([key, , , matches]) => [key, matches, true]),
+                ...expandData.map(([key, matches]) => [key, matches, false]),
+            ]
+
+            for (const [expandKey, matches, sameLocalRef] of expansions) {
                 const expandNumbers = extractNumbers(expandKey)
                 const expandGroup = nameGroups.get(expandKey)
+                if (!expandGroup) continue // expanded already, by its local_ref
                 const expandKinds = new Set(expandGroup.map((s) => s.public_transport))
                 let expanded = false
 
@@ -235,6 +274,9 @@ export const buildStopCollections = (stops, memberKeys = new Set()) => {
                     // skip if the target group was expanded itself
                     const targetGroup = nameGroups.get(targetKey)
                     if (!targetGroup || targetGroup.length === 0) return false
+
+                    const localRefs = compareLocalRefs(expandGroup, targetGroup)
+                    if (localRefs === "different" || (sameLocalRef && localRefs !== "same")) return false
 
                     // expand only if the target doesn't share any public_transport types
                     return !targetGroup.some((s) => expandKinds.has(s.public_transport))
