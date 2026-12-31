@@ -72,8 +72,8 @@ security policy restricts scripts to the site itself.
 The editor and its engine follow these lines:
 
 - **No server.** Everything runs in the browser. The visitor chooses where map data comes from: a
-  list of Overpass endpoints, tried in order, or [Postpass](docs/ENGINE.md#postpass). Login is
-  only needed to upload.
+  list of Overpass endpoints, tried in order until one answers (one that failed in the last few
+  minutes goes last), or [Postpass](docs/ENGINE.md#postpass). Login is only needed to upload.
 - **Same input, same output.** Where a result could depend on the order in which a set is gone
   through, the engine uses ascending order.
 - **Keep what the relation has.** Members are read as the relation lists them, with their order

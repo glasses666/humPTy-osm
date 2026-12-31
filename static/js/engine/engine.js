@@ -87,7 +87,8 @@ const describeHttpError = (e) => {
         if (e.statusCode === 429) return ["The Overpass server is rate limiting requests (429). Wait a minute and try again.", ERROR_OVERPASS_RATE_LIMITED]
         if (e.statusCode >= 500 || e.statusCode === 408)
             return [`The Overpass server is overloaded or unavailable (${e.statusCode}). Try again later.`, ERROR_OVERPASS_UNAVAILABLE]
-        return [`The Overpass server rejected the request (${e.statusCode}).`, null]
+        // 400 is about the query; the others are about the server or its address
+        return [`The Overpass server rejected the request (${e.statusCode}).`, e.statusCode === 400 ? null : ERROR_OVERPASS_UNAVAILABLE]
     }
     if (e.service === "Postpass") {
         if (e.statusCode === 400) {
@@ -127,8 +128,14 @@ const describeError = (error) => {
     const described = (status, detail, code) => (code ? { status, detail, code } : { status, detail })
 
     if (error instanceof ApiError) return { ...described(error.status, error.detail, error.code), ...(error.element && { element: error.element }) }
-    if (error instanceof HttpStatusError) return described(error.statusCode, ...describeHttpError(error))
-    if (error instanceof NetworkError) return described(0, ...describeNetworkError(error))
+    // what each server did, where several were tried (see overpass.js)
+    const withAttempts = ([detail, code]) => {
+        if (!error.attempts) return [detail, code]
+        const attempts = error.attempts.map((reason, i) => `${i + 1}. ${reason}`)
+        return [`${detail} Tried ${attempts.length} endpoints: ${attempts.join(", ")}.`, code]
+    }
+    if (error instanceof HttpStatusError) return described(error.statusCode, ...withAttempts(describeHttpError(error)))
+    if (error instanceof NetworkError) return described(0, ...withAttempts(describeNetworkError(error)))
     if (error instanceof AssertionError) return described(400, error.message)
     return described(500, `${error?.name ?? "Error"}: ${error?.message ?? error}`)
 }

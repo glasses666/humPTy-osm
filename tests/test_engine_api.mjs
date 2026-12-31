@@ -4,6 +4,8 @@ import assert from "node:assert/strict"
 import { beforeEach, test } from "node:test"
 import { CHANGESET_ID_PLACEHOLDER } from "../static/js/engine/config.js"
 import { createEngine, makeComment } from "../static/js/engine/engine.js"
+import { makeRequest } from "../static/js/engine/net.js"
+import { Overpass } from "../static/js/engine/overpass.js"
 import { getRouteType } from "../static/js/engine/tags.js"
 
 const OSM = "https://api.openstreetmap.org/api"
@@ -142,6 +144,101 @@ test("the relations of split ways: a failed answer is not taken for none", async
     const result = await engine.dispatch("check_split_relations", { relationId: 1, route: SPLITTING_ROUTE })
     assert.deepEqual(result.result?.warnings.map((w) => w.code), ["relation_not_updated"])
     assert.deepEqual(overpassRequests(), ["https://a.example/api"])
+})
+
+// https://github.com/watmildon/humPTy-osm/issues/49
+test("Overpass falls back whatever the first endpoint answers", async () => {
+    for (const failure of [400, 401, 403, 404, 405, 410, 413, 501, 302]) {
+        requests = []
+        engine.clearCaches()
+        overpassStatus = { "https://a.example/api": failure }
+        const result = await engine.dispatch("query", { relationId: 1 })
+        assert.equal(result.error.detail, "Relation is empty, which is not supported", String(failure))
+        assert.deepEqual(overpassRequests(), ["https://a.example/api", "https://b.example/api"], String(failure))
+    }
+})
+
+test("when every endpoint fails, the error is the one that may pass, and says what each did", async () => {
+    const cases = [
+        // [first, second, status, code]
+        [429, 403, 429, "overpass_rate_limited"],
+        [403, 429, 429, "overpass_rate_limited"],
+        [504, "unreachable", 504, "overpass_unavailable"],
+        [404, "unreachable", 0, "overpass_unreachable"],
+        ["unreachable", 403, 403, "overpass_unavailable"],
+    ]
+    const words = (failure) => (failure === "unreachable" ? "could not be reached" : `status ${failure}`)
+    for (const [first, second, status, code] of cases) {
+        engine.clearCaches()
+        overpassStatus = { "https://a.example/api": first, "https://b.example/api": second }
+        const { error } = await engine.dispatch("query", { relationId: 1 })
+        assert.equal(error.status, status, `${first}, ${second}`)
+        assert.equal(error.code, code, `${first}, ${second}`)
+        assert.ok(error.detail.endsWith(` Tried 2 endpoints: 1. ${words(first)}, 2. ${words(second)}.`), error.detail)
+        assert.ok(!error.detail.includes("example"), error.detail)
+    }
+
+    // with one endpoint there is nothing to list
+    await engine.call("configure", { overpassUrls: ["https://a.example/api"] })
+    const { error } = await engine.dispatch("query", { relationId: 1 })
+    assert.ok(!error.detail.includes("Tried"), error.detail)
+})
+
+test("an answer that is not from Overpass counts as a failure", async () => {
+    for (const text of ["null", "[]", "{}", '{"error":"blocked"}']) {
+        const asked = []
+        const overpass = new Overpass(
+            makeRequest(async (method, url) => {
+                asked.push(url)
+                return { status: 200, text: url === "https://a.example" ? text : '{"elements":[]}' }
+            }),
+        )
+        overpass.setUrls(["https://a.example", "https://b.example"])
+        assert.deepEqual(await overpass._post("q", 1), { elements: [] }, text)
+        assert.equal(asked.length, 2, text)
+    }
+})
+
+test("an endpoint that failed lately is tried last, and first again later", async () => {
+    let asked = []
+    let broken = ["https://a.example"]
+    const overpass = new Overpass(
+        makeRequest(async (method, url) => {
+            asked.push(url.at(8))
+            return broken.includes(url) ? { status: 403, text: "" } : { status: 200, text: '{"elements":[]}' }
+        }),
+    )
+    let now = 1000
+    overpass.now = () => now
+    overpass.setUrls(["https://a.example", "https://b.example", "https://c.example"])
+    const order = async () => {
+        asked = []
+        await overpass._post("q", 1).catch(() => {})
+        return asked.join("")
+    }
+
+    assert.equal(await order(), "ab")
+    assert.equal(await order(), "b")
+    // it is still there when the others fail
+    broken = ["https://b.example", "https://c.example"]
+    assert.equal(await order(), "bca")
+    // and answered, so it is the first again
+    assert.equal(await order(), "a")
+
+    // all fail: each is still asked, in the configured order
+    broken = ["https://a.example", "https://b.example", "https://c.example"]
+    assert.equal(await order(), "abc")
+    assert.equal(await order(), "abc")
+
+    // after a while, or once the caches are emptied, it gets a new chance
+    broken = ["https://a.example"]
+    assert.equal(await order(), "ab")
+    now += 299
+    assert.equal(await order(), "b")
+    now += 2
+    assert.equal(await order(), "ab")
+    overpass.clearCaches()
+    assert.equal(await order(), "ab")
 })
 
 test("Overpass errors are explained without URLs", async () => {
