@@ -625,6 +625,28 @@ test("a download waiting to be tried again is forgotten when the relation is clo
     assert.deepEqual(busy, [true, false])
 })
 
+test("closing the relation settles its refreshes at once, and a late answer does not end the next one's", async () => {
+    const { session, queue, calls, answer } = withDownloadQueue()
+    const settled = []
+    const follow = (name, refreshed) => refreshed.then((value) => settled.push([name, value]))
+
+    follow("running", queue.refresh()) // not answered before the relation is closed
+    follow("waiting", queue.refresh())
+    session.clear()
+    await settle()
+    assert.deepEqual(settled, [["running", false], ["waiting", false]])
+
+    session.open(6)
+    session.load(mapData(["0,0"]))
+    follow("next", queue.refresh())
+    calls[0].reject(new Error("timeout"))
+    await settle()
+    assert.equal(settled.length, 2, "the next relation's refresh still runs")
+
+    await answer(1)
+    assert.deepEqual(settled.at(-1), ["next", true])
+})
+
 // https://github.com/watmildon/humPTy-osm/issues/42
 const failDownload = async ({ calls }, error = new Error("busy")) => {
     calls.at(-1).reject(error)
@@ -649,6 +671,28 @@ test("a download says what it is doing", async () => {
 
     page.add("6")
     assert.deepEqual(page.statuses.at(-1), { stage: "downloading", error: null, retryIn: null, attempt: 1 }, "the old error is gone")
+})
+
+test("a wait that ends during a refresh is over, and the download follows the refresh", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    const error = await failDownload(page)
+    const refreshed = page.queue.refresh()
+
+    page.timers[0].fn()
+    assert.equal(page.calls.length, 2, "the refresh still runs")
+    assert.deepEqual(page.statuses.at(-1), { stage: "downloading", error, retryIn: null, attempt: 2 }, "no longer counting down")
+
+    // there is no wait left to cut short
+    page.queue.retry()
+    assert.equal(page.calls.length, 2)
+    assert.equal(page.statuses.length, 3)
+
+    await page.answer(1)
+    assert.equal(await refreshed, true)
+    assert.equal(page.calls.length, 3)
+    assert.deepEqual(page.calls[2].model.downloadTargets, [CELL_A])
+    assert.equal(page.statuses.length, 3)
 })
 
 test("a download that keeps failing stops, and starts again when asked", async () => {

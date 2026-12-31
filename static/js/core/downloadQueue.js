@@ -32,6 +32,8 @@
 //                  the user who stopped it
 // attempt: which one it is, or will be, of MAX_ATTEMPTS; null when stopped
 
+import { cellKey } from "../engine/geo.js"
+
 export const MIN_RETRY_INTERVAL = 1000
 export const MAX_RETRY_INTERVAL = 30000
 export const MAX_ATTEMPTS = 8 // a minute and a half of waiting, and the attempts themselves
@@ -41,6 +43,7 @@ export const createDownloadQueue = ({ session, call, schedule = (fn, ms) => setT
     let waitingCells = [] // to download next
     let downloadingCells = [] // being downloaded, or waiting to be tried again
     let refreshes = [] // { resolve, reject } of the refreshes asked for
+    let refreshing = [] // those that the running query answers
     let running = null // the query that runs: { download }, whether it is one or a refresh
     let retry = null // the wait for the next attempt, if there is one
     let retryInterval = MIN_RETRY_INTERVAL
@@ -49,8 +52,6 @@ export const createDownloadQueue = ({ session, call, schedule = (fn, ms) => setT
     let stopped = false
     let busy = false
     let reported = null // the last status
-
-    const cellKey = (cell) => JSON.stringify(cell)
 
     const report = () => {
         const now = downloadingCells.length > 0 || waitingCells.length > 0
@@ -96,7 +97,8 @@ export const createDownloadQueue = ({ session, call, schedule = (fn, ms) => setT
         running = null
         startAfresh()
 
-        for (const { resolve } of refreshes) resolve(false)
+        for (const { resolve } of [...refreshing, ...refreshes]) resolve(false)
+        refreshing = []
         refreshes = []
 
         report()
@@ -119,12 +121,19 @@ export const createDownloadQueue = ({ session, call, schedule = (fn, ms) => setT
 
     const refresh = async () => {
         const asked = refreshes
+        refreshing = asked
         refreshes = []
 
         const answer = await query({ downloadTargets: [], reload: true }, false)
 
-        if (answer.stale) for (const { resolve } of asked) resolve(false)
-        else if (answer.error) for (const { reject } of asked) reject(answer.error)
+        // the relation was closed: followSession answers those who asked
+        if (answer.stale) {
+            next()
+            return
+        }
+
+        refreshing = []
+        if (answer.error) for (const { reject } of asked) reject(answer.error)
         else {
             // asked for by the user: the changes carry on from the relation as it is now
             session.load(answer.data, null, { rebase: true })
@@ -156,6 +165,8 @@ export const createDownloadQueue = ({ session, call, schedule = (fn, ms) => setT
                     // the relation was closed, or the user did not wait
                     if (retry !== self || epoch !== session.epoch) return
                     retry = null
+                    // a refresh may be running, and hold up the download
+                    report()
                     next()
                 }, retryInterval)
                 retryInterval = Math.min(retryInterval * 2, MAX_RETRY_INTERVAL)

@@ -2,11 +2,15 @@
 // messages, and the changeset upload sequence.
 import assert from "node:assert/strict"
 import { beforeEach, test } from "node:test"
-import { CHANGESET_ID_PLACEHOLDER } from "../static/js/engine/config.js"
+import { describeDownloadError } from "../static/js/core/text.js"
+import { CHANGESET_ID_PLACEHOLDER, OSM_MULTI_FETCH_CONCURRENCY } from "../static/js/engine/config.js"
 import { createEngine, makeComment } from "../static/js/engine/engine.js"
 import { makeRequest } from "../static/js/engine/net.js"
+import { gatherLimited } from "../static/js/engine/openstreetmap.js"
 import { Overpass } from "../static/js/engine/overpass.js"
 import { getRouteType } from "../static/js/engine/tags.js"
+import { calcInput } from "./support/calcInput.mjs"
+import { PLATFORM, POSTPASS_URL, ROAD, ROUTE_TAGS, SOURCES, at, makeWorld, memberList } from "./support/world.mjs"
 
 const OSM = "https://api.openstreetmap.org/api"
 
@@ -61,6 +65,7 @@ const transport = async (method, url, body, headers) => {
 
     const status = overpassStatus[url] ?? 200
     if (status === "unreachable") throw new TypeError(`cannot connect to ${url}`)
+    if (status === "timeout") throw new DOMException("The operation timed out.", "TimeoutError")
     if (status === "remark") return { status: 200, text: JSON.stringify({ elements: [], remark: "runtime error: Query timed out" }) }
     if (status === "not json") return { status: 200, text: "<html>busy</html>" }
     if (status !== 200) return { status, text: "error page" }
@@ -182,6 +187,44 @@ test("when every endpoint fails, the error is the one that may pass, and says wh
     await engine.call("configure", { overpassUrls: ["https://a.example/api"] })
     const { error } = await engine.dispatch("query", { relationId: 1 })
     assert.ok(!error.detail.includes("Tried"), error.detail)
+})
+
+test("when every endpoint fails, each reason has its own words, and 408 is a server that is busy", async () => {
+    const WORDS = { timeout: "no answer in time", remark: "the query ran out of time or memory", "not json": "not an Overpass answer" }
+    const words = (failure) => WORDS[failure] ?? `status ${failure}`
+    const cases = [
+        // [first, second, status, code]
+        ["timeout", 403, 403, "overpass_unavailable"],
+        [403, "timeout", 0, "overpass_unreachable"],
+        ["remark", 403, 504, "overpass_unavailable"],
+        ["not json", 404, 502, "overpass_unavailable"],
+        ["remark", "not json", 502, "overpass_unavailable"],
+        [408, 404, 408, "overpass_unavailable"],
+        [404, 408, 408, "overpass_unavailable"],
+    ]
+    for (const [first, second, status, code] of cases) {
+        engine.clearCaches()
+        overpassStatus = { "https://a.example/api": first, "https://b.example/api": second }
+        const { error } = await engine.dispatch("query", { relationId: 1 })
+        assert.equal(error.status, status, `${first}, ${second}`)
+        assert.equal(error.code, code, `${first}, ${second}`)
+        assert.ok(error.detail.endsWith(` Tried 2 endpoints: 1. ${words(first)}, 2. ${words(second)}.`), error.detail)
+    }
+})
+
+test("with one endpoint, the error gives the reason worked out for the failure", async () => {
+    await engine.call("configure", { overpassUrls: ["https://a.example/api"] })
+    const cases = [
+        ["remark", 504, "The Overpass server is overloaded or unavailable (504): the query ran out of time or memory."],
+        ["not json", 502, "The Overpass server is overloaded or unavailable (502): not an Overpass answer."],
+    ]
+    for (const [failure, status, text] of cases) {
+        overpassStatus = { "https://a.example/api": failure }
+        const { error } = await engine.dispatch("query", { relationId: 1 })
+        assert.deepEqual(error, { status, detail: `${text} Try again later.`, code: "overpass_unavailable" })
+        // and in the download bar, which leaves out the advice to try again
+        assert.equal(describeDownloadError(error), `${text} You can also set a different Overpass endpoint in Settings.`)
+    }
 })
 
 test("an answer that is not from Overpass counts as a failure", async () => {
@@ -432,6 +475,73 @@ test("an upload reads the relation afresh, and empties the caches for what comes
 
     await download()
     assert.equal(relationReads(), 3) // the cache was emptied
+})
+
+// A street with two stops, and a route along it.
+const smallMap = () => ({
+    nodes: { 1: at(0), 2: at(1), 90: at(0.5, 0.1), 101: at(0.2, -0.1), 102: at(0.8, -0.1) },
+    nodeTags: { 101: PLATFORM("First"), 102: PLATFORM("Second") },
+    ways: { 10: { nodes: [1, 2], tags: ROAD } },
+    relations: { 1: { version: 5, tags: ROUTE_TAGS, members: [["node", 101, "platform"], ["node", 102, "platform"], ["way", 10, ""]] } },
+})
+
+test("after a conflict, refreshing the map data reads the relation as it is now", async () => {
+    for (const [name, configuration] of SOURCES) {
+        const map = smallMap()
+        const engine = createEngine({ transport: makeWorld(map).transport })
+        await engine.call("configure", configuration)
+        const loaded = await engine.call("query", { relationId: 1 })
+        const route = await engine.call("calc_route", calcInput(1, loaded))
+
+        // someone else adds a member
+        map.relations[1].version = 6
+        map.relations[1].members.push(["node", 90, "guidepost"])
+        const { error } = await engine.dispatch("upload_osm", { relationId: 1, route, tags: loaded.tags, accessToken: "t", relationVersion: loaded.relationVersion })
+        assert.equal(error?.code, "relation_conflict", name)
+
+        const refreshed = await engine.call("query", { relationId: 1, downloadHistory: loaded.downloadHistory, downloadTargets: [], reload: true })
+        assert.equal(refreshed.relationVersion, 6, name)
+        // the route calculated next is of that version too, and its change is
+        // accepted; which ways are on the route is for the page to carry over
+        for (const way of Object.values(refreshed.ways)) way.member = loaded.ways[way.id].member
+        const again = await engine.call("calc_route", calcInput(1, refreshed))
+        assert.equal(memberList(again).at(-1), "node/90:guidepost", name)
+        const osc = await engine.call("download_osm_change", { relationId: 1, route: again, tags: refreshed.tags, relationVersion: refreshed.relationVersion })
+        assert.match(osc, /<relation id="1" [^>]*version="6">/, name)
+    }
+})
+
+test("a download is labelled with the source it came from, though another is chosen while it runs", async () => {
+    for (const [name, { usePostpass = false }] of SOURCES) {
+        const world = makeWorld(smallMap())
+        let chosen = false
+        const engine = createEngine({
+            transport: async (method, url, ...rest) => {
+                if (!chosen && !url.startsWith(OSM)) {
+                    chosen = true
+                    await engine.call("configure", { postpassUrl: POSTPASS_URL, usePostpass: !usePostpass })
+                }
+                return world.transport(method, url, ...rest)
+            },
+        })
+        await engine.call("configure", { postpassUrl: POSTPASS_URL, usePostpass })
+        const { dataSource, overpassTimestamp } = await engine.call("query", { relationId: 1 })
+        assert.ok(chosen)
+        assert.deepEqual([dataSource, overpassTimestamp], [name, "2026-01-01T00:00:00Z"])
+    }
+})
+
+test("when one of several requests fails, those not sent yet are not sent", async () => {
+    let sent = 0
+    const calls = Array.from({ length: 100 }, (_, i) => async () => {
+        sent++
+        if (i === 1) throw new Error("503")
+        await new Promise((resolve) => setImmediate(resolve))
+    })
+    await assert.rejects(gatherLimited(calls), /503/)
+    // time for the requests under way to be answered
+    for (let i = 0; i < 200; i++) await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(sent, OSM_MULTI_FETCH_CONCURRENCY)
 })
 
 test("changeset comments", () => {

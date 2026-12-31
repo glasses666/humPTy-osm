@@ -462,9 +462,6 @@ export const ringStart = (pieceNodes, beforeWay, afterWay) => {
     return 0
 }
 
-// Does the route split any OSM way? Its member list says: it names the pieces.
-export const splitsWays = (route) => (route.members ?? []).some((member) => member.type === "way" && splitElementId(member.id).extraNum !== null)
-
 // The other relations of the ways a route splits that the user should hear
 // about (see parentRelations.js). problems: those that would be left as they
 // are, because this editor does not update them. unclear: the PTv2 routes that

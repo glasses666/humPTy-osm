@@ -479,7 +479,8 @@ export class Overpass {
         return data
     }
 
-    // The two methods below are the data source: postpass.js overrides them.
+    // The data source is four methods, which postpass.js overrides: the two
+    // below, queryRoutesInBox and _queryParents.
 
     // The relation's member ways, as objects with "id" and "bounds".
     async _queryRelationWayBounds(relationId) {

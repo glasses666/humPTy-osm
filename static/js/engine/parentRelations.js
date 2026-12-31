@@ -354,4 +354,4 @@ export const updateMembers = (kind, tags, members, nodesOf, pieces) => {
 }
 
 // A short name of a relation for messages: "restriction 123".
-export const relationLabel = (relation, tags = relationTags(relation)) => `${tags.type || "relation"} ${relation["@id"]}`
+export const relationLabel = (relation, tags) => `${tags.type || "relation"} ${relation["@id"]}`

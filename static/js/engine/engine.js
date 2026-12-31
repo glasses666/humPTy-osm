@@ -84,9 +84,12 @@ export const makeComment = (relationId, tags) => {
 // for the page to say.
 const describeHttpError = (e) => {
     if (e.service === "Overpass") {
+        // what overpass.js made of the answer; with several endpoints it is
+        // listed with what the others did (see describeError)
+        const reason = e.reason && !e.attempts ? `: ${e.reason}` : ""
         if (e.statusCode === 429) return ["The Overpass server is rate limiting requests (429). Wait a minute and try again.", ERROR_OVERPASS_RATE_LIMITED]
         if (e.statusCode >= 500 || e.statusCode === 408)
-            return [`The Overpass server is overloaded or unavailable (${e.statusCode}). Try again later.`, ERROR_OVERPASS_UNAVAILABLE]
+            return [`The Overpass server is overloaded or unavailable (${e.statusCode})${reason}. Try again later.`, ERROR_OVERPASS_UNAVAILABLE]
         // 400 is about the query; the others are about the server or its address
         return [`The Overpass server rejected the request (${e.statusCode}).`, e.statusCode === 400 ? null : ERROR_OVERPASS_UNAVAILABLE]
     }
@@ -236,6 +239,8 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
     const query = async (model) => {
         const relationId = Number(model.relationId)
         const reload = Boolean(model.reload)
+        // the one it starts with: the settings can change while it runs
+        const from = source()
         log(`Querying relation (${relationId})`)
 
         let downloadHistory = null
@@ -246,6 +251,11 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
             downloadTargets = model.downloadTargets
             if (reload) downloadHistory = { session: makeSession(), history: [downloadHistory.history.flat()] }
         }
+
+        // The relation as it is now, as after a conflict on upload. Emptied
+        // rather than passed by: the calculation that follows reads the
+        // relation from this cache as well.
+        if (reload) elementCache.clear()
 
         let relation
         try {
@@ -276,7 +286,7 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
         // its route ways, loaded whatever their tags
         const memberWays = new Set((relation.members ?? []).filter((m) => m.type === "way" && !isStopRole(m.role ?? "")).map((m) => m.ref))
         const data = await timed("Querying relation data", () =>
-            source().queryRelation(relationId, downloadHistory, downloadTargets, routeType, { version: relation.version ?? null, memberStops, memberWays, trolleybus: tags[tags.type] === "trolleybus" }),
+            from.queryRelation(relationId, downloadHistory, downloadTargets, routeType, { version: relation.version ?? null, memberStops, memberWays, trolleybus: tags[tags.type] === "trolleybus" }),
         )
 
         const [startWay, stopWay] = findStartStopWays(data.ways, data.idMap, relation)
@@ -302,8 +312,8 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
             // (see turnPoints.js): node ids
             turnNodes: relationTurnNodes(relation, data.ways, data.idMap),
             // lets the page warn about stale data
-            overpassTimestamp: source().lastTimestamp,
-            dataSource: source().name,
+            overpassTimestamp: from.lastTimestamp,
+            dataSource: from.name,
             // saved drafts record it, so the page can tell when the relation
             // was changed on OpenStreetMap after a draft
             relationVersion: relation.version ?? null,
