@@ -72,8 +72,8 @@ security policy restricts scripts to the site itself.
 The editor and its engine follow these lines:
 
 - **No server.** Everything runs in the browser. The visitor chooses where map data comes from: a
-  list of Overpass endpoints, tried in order, or [Postpass](docs/ENGINE.md#postpass). Login is
-  only needed to upload.
+  list of Overpass endpoints, tried in order until one answers (one that failed in the last few
+  minutes goes last), or [Postpass](docs/ENGINE.md#postpass). Login is only needed to upload.
 - **Same input, same output.** Where a result could depend on the order in which a set is gone
   through, the engine uses ascending order.
 - **Keep what the relation has.** Members are read as the relation lists them, with their order
@@ -85,7 +85,9 @@ The editor and its engine follow these lines:
 - **Do not create broken data.** A way is cut only where the route enters it, leaves it or turns
   round on it, and a roundabout also where other public transport routes enter and leave it: a
   PTv2 route then lists the part it drives, an older one all of it, as two branches with the role
-  `forward`. The other relations of a cut way are updated when they are of a kind
+  `forward`, or `backward` where the roundabout is drawn against the traffic, unless it had a role
+  there already. Where it is not clear which part a route drives, it keeps all of it, with a
+  warning for a PTv2 route. The other relations of a cut way are updated when they are of a kind
   the engine knows, and the upload is refused when they are not. Damage that is already in OpenStreetMap is
   left for the mapper to tidy in another editor.
 - **A route a bus would drive.** A way is driven twice in the same direction only to serve a
@@ -93,7 +95,8 @@ The editor and its engine follow these lines:
   restrictions that hold for buses are read with the map. The route breaks one only to reach its
   end or a member stop, or to turn round where the relation or the user says so, and says so in a
   warning. A warning also says when the route drives a way out and back without reaching a stop in
-  between.
+  between. A route that drives a loop several times without reaching a new stop is not supported:
+  the repeat laps are left out, with a warning.
 - **Many kinds of route.** Left-hand traffic, `oneway=-1` and the direction tags of tram track,
   turning circles driven out and back, U-turns where the relation or the user says the route
   doubles back, roundtrips that start at one stop and end at another, and tram routes that run
@@ -114,11 +117,12 @@ What the engine does in each case is described in the code, next to the code tha
 | Path | Contents |
 |---|---|
 | `index.html`, `config.js` | The page and its configuration |
-| `static/js/` | The page's scripts: what is on screen. Each part of the editor reads the one editing session and listens for its events, and `app.js` loads them all: what is on the map (`waysLayer.js`, `busStopsLayer.js`, `waysEndpoint.js`), the panel over the map with its three views (`loadView.js`, with `routeFinder.js` for finding routes in view, `editView.js`, with `tagEditor.js` for the relation's tags, `submitView.js`), undo (`undoButtons.js`), saving drafts (`draftSaver.js`) and the two queues (`queues.js`). `tutorial.js` is the dialog that says how the editor is used, opened once for a new visitor and from the help button. Only `map.js` and `mapView.js` touch the map library: the first sets up the map, the second draws on it and handles clicks. The engine runs in a worker, `worker.js`, and `engineClient.js` is the page's side of it; `routeWorker.js` and `routeSearcher.js` run the route search in a worker of its own |
+| `static/js/` | The page's scripts: what is on screen. Each part of the editor reads the one editing session and listens for its events, and `app.js` loads them all: what is on the map (`waysLayer.js`, `busStopsLayer.js`, `waysEndpoint.js`), the panel over the map with its three views (`loadView.js`, with `routeFinder.js` for finding routes in view, `editView.js`, with `tagEditor.js` for the relation's tags, `submitView.js`), undo (`undoButtons.js`), saving drafts (`draftSaver.js`) and the two queues (`queues.js`), with the bar that shows a download of more map (`downloadBar.js`). `tutorial.js` is the dialog that says how the editor is used, opened once for a new visitor and from the help button. Only `map.js` and `mapView.js` touch the map library: the first sets up the map, the second draws on it and handles clicks. The engine runs in a worker, `worker.js`, and `engineClient.js` is the page's side of it; `routeWorker.js` and `routeSearcher.js` run the route search in a worker of its own |
 | `static/js/core/` | Page logic that needs no page, so it also runs (and is tested) under Node. `session.js` is the editing session: the relation that is open, the map data loaded for it, the user's changes and the calculated route. With it: the two queues (calculating the route after every change, downloading map), undo history, drafts, carrying a selection over when ways are cut differently, which ways and stops to show, the list of routes found in view (`routeList.js`), whether the visitor has been shown the tutorial and when it opens by itself (`tutorial.js`), the background map made for editing routes (`routeStyle.js`), text for the page |
 | `static/js/engine/` | The engine. `engine.js` is the entry point |
 | `tests/` | Tests |
 | `docs/` | More for developers: testing, the engine, routes to try. Also the README's picture of the editor |
+| `taginfo.json` | The OpenStreetMap tags the editor reads and writes, for [taginfo](https://taginfo.openstreetmap.org/projects). Change it when the editor starts or stops using a tag |
 | `tools/serve.mjs` | A static file server for development |
 | `tools/check.mjs` | Checks of the source that the tests cannot make (see [docs/TESTING.md](docs/TESTING.md#the-check)) |
 | `tools/build-after-maps.mjs` | Writes the `*-after.osm` files of the test maps (see [docs/TESTING.md](docs/TESTING.md#test-maps)) |

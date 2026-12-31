@@ -8,14 +8,20 @@ const SERVICE = "OpenStreetMap"
 const asList = (value) => (value === undefined ? [] : Array.isArray(value) ? value : [value])
 
 // Runs zero-argument async functions, at most OSM_MULTI_FETCH_CONCURRENCY at a
-// time, and returns their results in order.
+// time, and returns their results in order. Once one fails, those not started
+// yet are left: nobody waits for them any more.
 export const gatherLimited = async (calls) => {
     const results = new Array(calls.length)
     let next = 0
     const worker = async () => {
         while (next < calls.length) {
             const i = next++
-            results[i] = await calls[i]()
+            try {
+                results[i] = await calls[i]()
+            } catch (error) {
+                next = calls.length
+                throw error
+            }
         }
     }
     await Promise.all(Array.from({ length: Math.min(OSM_MULTI_FETCH_CONCURRENCY, calls.length) }, worker))

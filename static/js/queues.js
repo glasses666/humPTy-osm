@@ -4,8 +4,8 @@
 // core/downloadQueue.js).
 import { createDownloadQueue } from "./core/downloadQueue.js"
 import { createRouteQueue } from "./core/routeQueue.js"
+import { onDownloadBarClick, setDownloadBarVisible, showDownloadStatus } from "./downloadBar.js"
 import { call } from "./engineClient.js"
-import { hideDownloadBar, showDownloadBar } from "./map.js"
 import { session } from "./session.js"
 
 export const routeQueue = createRouteQueue({ session, call })
@@ -13,9 +13,11 @@ export const routeQueue = createRouteQueue({ session, call })
 const downloads = createDownloadQueue({
     session,
     call,
-    onBusy: (busy) => (busy ? showDownloadBar() : hideDownloadBar()),
+    onBusy: setDownloadBarVisible,
+    onStatus: showDownloadStatus,
     onError: (error) => console.error(error),
 })
+onDownloadBarClick(downloads)
 
 // Downloads the loaded map again and keeps the user's changes. Resolves to
 // false when the relation was closed in the meantime; rejects when it failed.

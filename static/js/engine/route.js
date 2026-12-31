@@ -36,7 +36,7 @@
 // static/js/routeSearcher.js).
 import { degrees, haversineDistance, latLngKey, sameLatLng } from "./geo.js"
 import { bestOf, typedId } from "./stops.js"
-import { sortStopsOnPath } from "./stopsOnPath.js"
+import { isOnKerbSide, sortStopsOnPath } from "./stopsOnPath.js"
 
 const MAX_PATH_LENGTH_FACTOR = 2.2
 
@@ -209,13 +209,12 @@ export const selectNeighbors = (node) => {
 }
 
 // The stops along a way in the direction of travel: [on the kerb side, on the
-// other side]. The kerb is on the right, or on the left where traffic keeps
-// to the left.
+// other side].
 const stopsAt = (node, stopsByWay) => {
     const visited = []
     const almostVisited = []
     for (const entry of stopsByWay.get(node.way.id) ?? []) {
-        if (entry.rightHandSide === null || node.isStart === (entry.rightHandSide !== entry.leftHandTraffic)) visited.push(entry)
+        if (isOnKerbSide(entry, node.isStart)) visited.push(entry)
         else almostVisited.push(entry)
     }
     if (!node.isStart) {
@@ -584,7 +583,8 @@ export const stopsOnFirstWay = (found) => new Set(found.visitedStops.filter(([, 
 
 // The best path through the ways, as plain data that can be passed between
 // workers: { path: [[way id, travelled forward]], visitedStops: [[stop (type
-// and id, "node/1"), position on the path where it is reached]],
+// and id, "node/1"), position on the path where it is reached]], in the order
+// in which the path passes them,
 // brokenRestrictions: [[restriction id, id of the way the path turns into
 // against it]], doubledBack: the ids of the ways the path drives one way and
 // then back the other without reaching a member stop in between (see below),
@@ -667,5 +667,23 @@ export const searchRoute = (ways, startWayId, endWayId, collections, restriction
         path.push([node.way.id, node.isStart])
         if (node.opposite.uTurnTo?.has(bestPath.path[i + 1])) path.push([node.way.id, !node.isStart])
     }
-    return { path, visitedStops: [...bestPath.visitedStops, ...bestPath.almostVisitedStops], brokenRestrictions, doubledBack: [...doubledBack], stopped: steps.stopped }
+
+    // The stops in the order in which the path passes them: step by step, and
+    // along the way of each step, whichever side of the road they are on
+    // (https://github.com/watmildon/humPTy-osm/issues/96). A way the path turns
+    // round on is driven out and back in one step: the stops on the other side
+    // are served on the way back, the farthest one first.
+    const visitedStops = []
+    for (const [i, node] of bestPath.path.entries()) {
+        const at = i + 1
+        const along = [...new Set((stopsByWay.get(node.way.id) ?? []).map(stopId))]
+        if (!node.isStart) along.reverse()
+        const kerbSide = along.filter((id) => bestPath.visitedStops.get(id) === at)
+        const farSide = along.filter((id) => bestPath.almostVisitedStops.get(id) === at)
+        const passed = node.opposite.uTurnTo?.has(bestPath.path[at])
+            ? [...kerbSide, ...farSide.reverse()]
+            : along.filter((id) => kerbSide.includes(id) || farSide.includes(id))
+        for (const id of passed) visitedStops.push([id, at])
+    }
+    return { path, visitedStops, brokenRestrictions, doubledBack: [...doubledBack], stopped: steps.stopped }
 }

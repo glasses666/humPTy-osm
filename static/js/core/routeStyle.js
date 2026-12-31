@@ -16,7 +16,7 @@
 
 const TILES = "https://vector.openstreetmap.org/shortbread_v1/{z}/{x}/{y}.mvt"
 const GLYPHS = "https://vector.openstreetmap.org/styles/shortbread/fonts/{fontstack}/{range}.pbf"
-const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+export const ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
 const SOURCE = "shortbread"
 const REGULAR = ["noto_sans_regular"]

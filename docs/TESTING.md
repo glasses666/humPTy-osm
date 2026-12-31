@@ -138,10 +138,10 @@ the search should find. For each relation the benchmark measures
   `--extra-limit` for the searches below). Without `--limit` it is the limit at which the page's
   search gives up, with a warning; the searches below are many, and get a lower one.
 - **What an extra way does**, as in the middle of an edit, when more ways are selected than the
-  route has. Each way that is not on the route and joins two of its junctions is added to the
-  selection, one at a time and then all at once. The path can stay as it was, with the way
-  reported as unused; take the way in place of a part of the route; or drive a loop to take it
-  in, which a bus does not do.
+  route has. The ways that are not on the route and join two of its junctions are added to the
+  selection: at most twelve of them one at a time, and then all of them at once. The path can stay
+  as it was, with the way reported as unused; take the way in place of a part of the route; or
+  drive a loop to take it in, which a bus does not do.
 
 `compare` lists the relations whose results differ between two runs. A change to the search
 should be explainable relation by relation.

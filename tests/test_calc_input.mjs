@@ -95,3 +95,16 @@ test("the turn-round points are passed as they are, and there are none without t
     assert.deepEqual(input.turnNodes, [5, 6])
     assert.notEqual(input.turnNodes, turnNodes, "a list of its own")
 })
+
+// https://github.com/watmildon/humPTy-osm/issues/91
+test("the stops near one on the route with the same name are passed as its namesakes", () => {
+    const platform = (id, name, lat, member = false) => ({ platform: { type: "node", id, member, latLng: [lat, 0], tags: { name } }, stop: null })
+    const mine = platform(101, "Main St.", 50, true)
+    const opposite = platform(102, "main st", 50.0002)
+    const input = build(waysOf(way("1", true)), {
+        busStops: [mine, opposite, platform(103, "Main St.", 50.01), platform(104, "Oak St.", 50.0002), platform(105, "", 50), platform(106, "", 50, true)],
+    })
+    assert.deepEqual(input.namesakes, [opposite], "not one far away, nor those without a name")
+
+    assert.ok(!Object.hasOwn(build(waysOf(way("1", true)), { busStops: [mine] }), "namesakes"))
+})

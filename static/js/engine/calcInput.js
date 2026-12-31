@@ -1,7 +1,7 @@
 // Builds the input of calc_route from what query returned and what the user
 // chose since. The page, the tests and scripts all use this one function.
 import { baseWayId } from "./elementId.js"
-import { typedId } from "./stops.js"
+import { findNamesakes, typedId } from "./stops.js"
 
 // What the user can choose for a stop, which overrides every other rule for
 // its role (relationBuilder.js, buildMembers): served both ways (the plain
@@ -39,6 +39,10 @@ const pieceBase = (id) => (id.indexOf("_") > 0 ? baseWayId(id) : null)
 //
 // tags: the relation's tags, with the user's changes made. tagChanges: those
 // changes (see tags.js); without any, the input does not mention them.
+//
+// The calculation also gets the namesakes of the stops on the route (see
+// stops.findNamesakes), if there are any: a stop that is passed on the wrong
+// side of the road may have been taken for one of them.
 export const buildCalcInput = ({ relationId, ways, busStops, startWay, stopWay, tags, restrictions = [], turnNodes = [], tagChanges = {} }) => {
     const selected = {}
     const memberBases = new Set()
@@ -61,6 +65,8 @@ export const buildCalcInput = ({ relationId, ways, busStops, startWay, stopWay, 
 
     for (const id of [startWay, stopWay]) if (!selected[id]) selected[id] = ways[id]
 
+    const namesakes = findNamesakes(busStops)
+
     return {
         relationId: relationId,
         startWay: startWay,
@@ -75,5 +81,6 @@ export const buildCalcInput = ({ relationId, ways, busStops, startWay, stopWay, 
         restrictions: restrictions.filter((restriction) => ways[restriction.from[0]]?.member || restriction.from[0] === startWay || restriction.from[0] === stopWay),
         turnNodes: [...turnNodes],
         ...(Object.keys(tagChanges).length > 0 ? { tagChanges } : {}),
+        ...(namesakes.length > 0 ? { namesakes } : {}),
     }
 }

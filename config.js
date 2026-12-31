@@ -10,7 +10,8 @@ export const config = {
     osmClientId: "bDL9SsDUsL-TUsQxvBqbn0hfOdEFF1Ku-3OEeiky2Xg",
 
     // Overpass interpreters, used when the visitor picks Overpass under
-    // "Download from" in Settings, until they set their own there. Tried in order.
+    // "Download from" in Settings, until they set their own there. Tried in order,
+    // but one that failed in the last few minutes is tried last.
     defaultOverpassUrls: ["https://overpass-api.de/api/interpreter"],
 
     // Postpass interpreter, where map data comes from unless the visitor picks

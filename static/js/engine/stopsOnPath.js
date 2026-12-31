@@ -13,6 +13,11 @@ const isRightHandSide = (start, end, test) => {
     return v1[0] * v2[1] - v1[1] * v2[0] > 0
 }
 
+// Whether a stop is on the kerb side of a way that is driven forwards, or
+// backwards: on the right, or on the left where traffic keeps to the left. True
+// when the way does not tell its side. entry: as sortStopsOnPath gives it.
+export const isOnKerbSide = (entry, forward) => entry.rightHandSide === null || forward === (entry.rightHandSide !== entry.leftHandTraffic)
+
 // The closest point of the segment from a to b to a point: { distance in
 // metres, t: where it is, 0 at a and 1 at b, past: how many metres beyond a or
 // b the point is, along the line of the segment, 0 when it is between them }.
@@ -54,12 +59,59 @@ const besideWay = (pointRad, way) => {
     return { distance: best, beside, past }
 }
 
+// Where along a way a point is: the index of the closest segment, and how much
+// of that segment lies before the point. A point past an end of the way is as far
+// beyond it as it is from that end, so that of two such points the closer one is
+// the closer one along the way as well.
+const positionAlong = (pointRad, way) => {
+    const latLngsRad = way.latLngs.map(radiansPair)
+    let best = Infinity
+    let position = 0
+    for (let i = 0; i + 1 < latLngsRad.length; i++) {
+        const { distance, t } = segmentDistance(pointRad, latLngsRad[i], latLngsRad[i + 1])
+        if (distance >= best) continue
+        best = distance
+        if (i === 0 && t === 0) position = -distance
+        else position = i + t + (i + 2 === latLngsRad.length && t === 1 ? distance : 0)
+    }
+    return position
+}
+
 // How much farther from a platform than the closest way another way through
 // its stop position may be, and still be next to the stop (see
 // sortStopsOnPath): the two sides of a road, or a road and the one beside it
 // at a junction, are a few metres apart. Ways farther off are next to some
 // other stop, or the stop position is not the platform's own.
 const ALSO_NEXT_TO = 5 // metres
+
+// How much farther from a stop than the closest part of the route another part
+// may be, for the stop to be at the corner between them and not past it.
+const AT_CORNER = 3 // meters
+
+// Whether a route clearly passes a stop on the other side of the road only.
+// Not where the side depends on which part of the route is asked: at a corner,
+// a stop can be on the right of the road the route comes along and on the left
+// of the one it turns into. A part that has the stop more ahead of it (or
+// behind it) than beside it does not say, and where no part says, it is not clear.
+// latLngs: the route's points in the order it drives them.
+export const isClearlyOnFarSide = (latLng, latLngs) => {
+    const point = radiansPair(latLng)
+    const line = latLngs.map(radiansPair)
+    const segments = []
+    for (let i = 0; i + 1 < line.length; i++)
+        if (!sameLatLng(line[i], line[i + 1])) segments.push({ start: line[i], end: line[i + 1], ...segmentDistance(point, line[i], line[i + 1]) })
+    if (segments.length === 0) return false
+
+    const closest = Math.min(...segments.map(({ distance }) => distance))
+    const kerbIsRight = !isLeftHandTraffic(latLng)
+    // at least 45 degrees off the line of the segment, seen from its end
+    const saying = segments.filter(({ distance, past }) => distance <= closest + AT_CORNER && past <= distance * Math.SQRT1_2)
+    if (saying.length === 0) return false
+    return saying.every(({ start, end }) => {
+        const right = isRightHandSide(start, end, point)
+        return right !== null && right !== kerbIsRight
+    })
+}
 
 // The way closest to a point, and its coordinate closest to the point.
 //
@@ -142,7 +194,7 @@ const interpolate = (startRad, stopRad, threshold) => {
 // route.js), so it needs them all. The closest way stays one of them: the
 // stop position is not always the platform's own, as stops.js pairs them by
 // name and distance.
-// -> [{ collection, sortIndex, neighborId, distanceFromNeighbor, rightHandSide, leftHandTraffic, also? }],
+// -> [{ collection, sortIndex, position, neighborId, distanceFromNeighbor, rightHandSide, leftHandTraffic, also? }],
 // in the order of the ways and along each way.
 export const sortStopsOnPath = (collections, ways, { alongStopPosition = false } = {}) => {
     if (collections.length === 0) return []
@@ -192,6 +244,7 @@ export const sortStopsOnPath = (collections, ways, { alongStopPosition = false }
         return {
             collection: collection,
             sortIndex: index,
+            position: positionAlong(collectionRad, way),
             neighborId: way.id,
             distanceFromNeighbor: distance,
             rightHandSide: rightHandSide,
@@ -228,5 +281,7 @@ export const sortStopsOnPath = (collections, ways, { alongStopPosition = false }
 
     // at the same place: a lone stop position before a lone platform
     const kind = ({ collection }) => (collection.stop && !collection.platform ? 0 : collection.platform && !collection.stop ? 2 : 1)
-    return result.sort((a, b) => a.sortIndex - b.sortIndex || kind(a) - kind(b))
+    // Stops up to `interpolateThreshold` apart can share a coordinate: their
+    // position tells which comes first (https://github.com/watmildon/humPTy-osm/issues/96).
+    return result.sort((a, b) => a.sortIndex - b.sortIndex || kind(a) - kind(b) || a.position - b.position)
 }

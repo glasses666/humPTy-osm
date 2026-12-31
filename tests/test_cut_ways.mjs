@@ -10,7 +10,7 @@ import { branchPieces, drivenPieces, ringCrossing } from "../static/js/engine/pa
 import { ringStart } from "../static/js/engine/relationBuilder.js"
 import { parseXml } from "../static/js/engine/xml.js"
 import { calcInput } from "./support/calcInput.mjs"
-import { PLATFORM, ROAD, ROUTE_TAGS, at, makeWorld, memberList, wayIds } from "./support/world.mjs"
+import { PLATFORM, ROAD, ROUTE_TAGS, SOURCES, at, makeWorld, memberList, wayIds } from "./support/world.mjs"
 
 // ---------- the rule, on piece numbers ----------
 
@@ -240,9 +240,10 @@ const mainStreet = ({ members, ways = {}, nodes = {}, nodeTags = {}, relations =
     return definition
 }
 
-const load = async (definition) => {
+const load = async (definition, configuration = {}) => {
     const world = makeWorld(definition)
     const engine = createEngine({ transport: world.transport })
+    await engine.call("configure", configuration)
     const query = await engine.call("query", { relationId: 1 })
     return { world, engine, query }
 }
@@ -531,8 +532,9 @@ test("a selected piece the route does not drive is joined into the pieces like a
 // Route 1 goes from the west arm (way 100, at node 1) round the south to the
 // east arm (way 101, at node 4), and cuts the roundabout (way 20) there.
 // The other route has the roundabout whole; `tags` and `members` are its own.
+// configuration: the download source, Overpass unless it says otherwise.
 const RIGHT_HAND = [1, 2, 3, 4, 5, 6, 1]
-const roundaboutWith = async (tags, members, { ring = { junction: "roundabout" }, nodes = RIGHT_HAND, unused = "20_2_2", relations = {} } = {}) => {
+const roundaboutWith = async (tags, members, { ring = { junction: "roundabout" }, nodes = RIGHT_HAND, unused = "20_2_2", relations = {}, configuration = {} } = {}) => {
     const { engine, query } = await load({
         nodes: { 1: at(0), 2: at(0.2, -0.2), 3: at(0.4, -0.2), 4: at(0.6), 5: at(0.4, 0.2), 6: at(0.2, 0.2), 10: at(-1), 11: at(1.6), 12: at(0.4, 1), 13: at(0.4, -1), 101: at(-0.9, -0.05), 102: at(1.5, -0.05) },
         nodeTags: { 101: PLATFORM("West"), 102: PLATFORM("East") },
@@ -542,7 +544,7 @@ const roundaboutWith = async (tags, members, { ring = { junction: "roundabout" }
             2: { tags, members },
             ...relations,
         },
-    })
+    }, configuration)
     const route = await engine.call("calc_route", calcInput(1, query, { deselect: new Set([unused]) }))
     const { warnings } = await engine.call("check_split_relations", { relationId: 1, route })
     const { change } = await changeOf(engine, route, query)
@@ -563,6 +565,35 @@ test("its stops, wherever they are listed, do not hide the ways around the round
     const { warnings, members } = await roundaboutWith(ROUTE_TAGS, [["way", 100, ""], ["node", 101, "platform"], ["way", 20, ""], ["node", 102, "platform"], ["way", 101, ""]])
     assert.deepEqual(members, ["way/100:", "node/101:platform", "way/20:", "node/102:platform", "way/101:"])
     assert.deepEqual(warnings, [])
+})
+
+test("its stops next to the roundabout do not hide ways that only it drives, from either source", async () => {
+    // the ways around the stops are not on the edited route: nothing else asks for them
+    const members = [["way", 102, ""], ["node", 101, "platform"], ["way", 20, ""], ["node", 101, "stop"], ["node", 102, "platform"], ["way", 103, ""]]
+    const older = { type: "route", route: "bus" }
+    for (const [name, configuration] of SOURCES) {
+        const ptv2 = await roundaboutWith(ROUTE_TAGS, members, { configuration })
+        assert.deepEqual(ptv2.ways, { 20: [1, 2, 3], "-1": [3, 4], "-2": [4, 5], "-3": [5, 6, 1] }, name)
+        assert.deepEqual(ptv2.members, ["way/102:", "node/101:platform", "way/-3:", "way/20:", "node/101:stop", "node/102:platform", "way/103:"], name)
+        assert.deepEqual(ptv2.warnings, [], name)
+
+        const both = await roundaboutWith(older, members, { configuration })
+        assert.deepEqual(both.ways, ptv2.ways, name)
+        assert.deepEqual(
+            both.members,
+            ["way/102:", "node/101:platform", "way/-3:forward", "way/20:forward", "way/-2:forward", "way/-1:forward", "node/101:stop", "node/102:platform", "way/103:"],
+            name,
+        )
+        assert.deepEqual(both.warnings, [], name)
+    }
+})
+
+test("another PTv2 route that is only the roundabout keeps every piece, with no warning", async () => {
+    for (const [name, configuration] of SOURCES) {
+        const { warnings, members } = await roundaboutWith(ROUTE_TAGS, [["way", 20, ""]], { configuration })
+        assert.deepEqual(members, ["way/20:", "way/-1:"], name)
+        assert.deepEqual(warnings, [], name)
+    }
 })
 
 test("an older bus route keeps every piece of a roundabout that is cut, as two branches", async () => {

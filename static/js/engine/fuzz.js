@@ -21,7 +21,7 @@ const lcsLength = (s1, s2) => {
 const indelDistance = (s1, s2) => s1.length + s2.length - 2 * lcsLength(s1, s2)
 const normDistance = (dist, lensum) => (lensum ? 100 - (100 * dist) / lensum : 100)
 
-export const ratio = (s1, s2) => {
+const ratio = (s1, s2) => {
     const a = chars(s1)
     const b = chars(s2)
     return normDistance(indelDistance(a, b), a.length + b.length)

@@ -84,10 +84,14 @@ export const makeComment = (relationId, tags) => {
 // for the page to say.
 const describeHttpError = (e) => {
     if (e.service === "Overpass") {
+        // what overpass.js made of the answer; with several endpoints it is
+        // listed with what the others did (see describeError)
+        const reason = e.reason && !e.attempts ? `: ${e.reason}` : ""
         if (e.statusCode === 429) return ["The Overpass server is rate limiting requests (429). Wait a minute and try again.", ERROR_OVERPASS_RATE_LIMITED]
         if (e.statusCode >= 500 || e.statusCode === 408)
-            return [`The Overpass server is overloaded or unavailable (${e.statusCode}). Try again later.`, ERROR_OVERPASS_UNAVAILABLE]
-        return [`The Overpass server rejected the request (${e.statusCode}).`, null]
+            return [`The Overpass server is overloaded or unavailable (${e.statusCode})${reason}. Try again later.`, ERROR_OVERPASS_UNAVAILABLE]
+        // 400 is about the query; the others are about the server or its address
+        return [`The Overpass server rejected the request (${e.statusCode}).`, e.statusCode === 400 ? null : ERROR_OVERPASS_UNAVAILABLE]
     }
     if (e.service === "Postpass") {
         if (e.statusCode === 400) {
@@ -127,8 +131,14 @@ const describeError = (error) => {
     const described = (status, detail, code) => (code ? { status, detail, code } : { status, detail })
 
     if (error instanceof ApiError) return { ...described(error.status, error.detail, error.code), ...(error.element && { element: error.element }) }
-    if (error instanceof HttpStatusError) return described(error.statusCode, ...describeHttpError(error))
-    if (error instanceof NetworkError) return described(0, ...describeNetworkError(error))
+    // what each server did, where several were tried (see overpass.js)
+    const withAttempts = ([detail, code]) => {
+        if (!error.attempts) return [detail, code]
+        const attempts = error.attempts.map((reason, i) => `${i + 1}. ${reason}`)
+        return [`${detail} Tried ${attempts.length} endpoints: ${attempts.join(", ")}.`, code]
+    }
+    if (error instanceof HttpStatusError) return described(error.statusCode, ...withAttempts(describeHttpError(error)))
+    if (error instanceof NetworkError) return described(0, ...withAttempts(describeNetworkError(error)))
     if (error instanceof AssertionError) return described(400, error.message)
     return described(500, `${error?.name ?? "Error"}: ${error?.message ?? error}`)
 }
@@ -229,6 +239,8 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
     const query = async (model) => {
         const relationId = Number(model.relationId)
         const reload = Boolean(model.reload)
+        // the one it starts with: the settings can change while it runs
+        const from = source()
         log(`Querying relation (${relationId})`)
 
         let downloadHistory = null
@@ -239,6 +251,11 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
             downloadTargets = model.downloadTargets
             if (reload) downloadHistory = { session: makeSession(), history: [downloadHistory.history.flat()] }
         }
+
+        // The relation as it is now, as after a conflict on upload. Emptied
+        // rather than passed by: the calculation that follows reads the
+        // relation from this cache as well.
+        if (reload) elementCache.clear()
 
         let relation
         try {
@@ -269,7 +286,7 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
         // its route ways, loaded whatever their tags
         const memberWays = new Set((relation.members ?? []).filter((m) => m.type === "way" && !isStopRole(m.role ?? "")).map((m) => m.ref))
         const data = await timed("Querying relation data", () =>
-            source().queryRelation(relationId, downloadHistory, downloadTargets, routeType, { version: relation.version ?? null, memberStops, memberWays, trolleybus: tags[tags.type] === "trolleybus" }),
+            from.queryRelation(relationId, downloadHistory, downloadTargets, routeType, { version: relation.version ?? null, memberStops, memberWays, trolleybus: tags[tags.type] === "trolleybus" }),
         )
 
         const [startWay, stopWay] = findStartStopWays(data.ways, data.idMap, relation)
@@ -295,8 +312,8 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
             // (see turnPoints.js): node ids
             turnNodes: relationTurnNodes(relation, data.ways, data.idMap),
             // lets the page warn about stale data
-            overpassTimestamp: source().lastTimestamp,
-            dataSource: source().name,
+            overpassTimestamp: from.lastTimestamp,
+            dataSource: from.name,
             // saved drafts record it, so the page can tell when the relation
             // was changed on OpenStreetMap after a draft
             relationVersion: relation.version ?? null,
@@ -304,14 +321,15 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
     }
 
     // Calculates the route through the member ways:
-    // { relationId, startWay, stopWay, ways: { id: way }, busStops: [collection], tags, loaded, restrictions, turnNodes, tagChanges? }
+    // { relationId, startWay, stopWay, ways: { id: way }, busStops: [collection], tags, loaded, restrictions, turnNodes, tagChanges?, namesakes? }
     // ways holds the members and the other pieces of their ways; busStops the
     // member stops, with the user's entry and exit choices; loaded, what was
     // loaded at all; restrictions, the turn restrictions of the member ways,
     // as query gave them; turnNodes, the nodes where the route may turn round
     // and drive back (see turnPoints.js); tags, the relation's tags with the
     // user's changes made, and tagChanges, those changes (see tags.js), which
-    // the route carries on to the osmChange (all as calcInput.js builds them).
+    // the route carries on to the osmChange; namesakes, the stops near those of
+    // the route with the same names, for a warning (all as calcInput.js builds them).
     // The route breaks a turn restriction only to reach its end or a member
     // stop, or to turn round at one of turnNodes, and then comes with a
     // warning. Members of the relation
@@ -416,6 +434,7 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
             restrictions,
             broken: found.brokenRestrictions ?? [],
             doubledBack: found.doubledBack ?? [],
+            namesakes: model.namesakes ?? [],
             stopped: found.stopped === true,
         })
         return route

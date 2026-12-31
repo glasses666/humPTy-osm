@@ -1,5 +1,5 @@
 // The load view: the form that opens a relation, and the list of unsaved changes.
-import { call, describeError, onEngineStatus } from "./engineClient.js"
+import { call, describeErrorHtml, onEngineStatus } from "./engineClient.js"
 import { listDrafts, loadDraft, relationIdOfDraftKey, removeDraft } from "./core/drafts.js"
 import { escapeHtml, formatSavedAt, unsupportedWaysHtml } from "./core/text.js"
 import { showMessage } from "./messageBox.js"
@@ -78,7 +78,7 @@ export const loadRelation = (id, { restoreDraft }) => {
             // carry over into the next attempt (its base version, its history).
             if (session.epoch === epoch) session.clear()
             if (draftInvolved) showRestoreFailed(id, draft, error)
-            else showMessage("danger", "Relation load failed", escapeHtml(describeError(error)))
+            else showMessage("danger", "Relation load failed", describeErrorHtml(error))
         })
         .finally(() => {
             showTitle()
@@ -114,7 +114,7 @@ const showRestoreFailed = (id, draft, error) =>
         "Your unsaved changes could not be restored",
         `Relation #${id} has unsaved changes from ${escapeHtml(formatSavedAt(draft.savedAt))}. ` +
             `Opening it downloads its map data again and puts your changes back on it, and that failed:` +
-            `<br><br>${escapeHtml(describeError(error))}<br><br>` +
+            `<br><br>${describeErrorHtml(error)}<br><br>` +
             `You can try again, or discard your changes to open the relation as it is on OpenStreetMap.`,
         {
             actions: [

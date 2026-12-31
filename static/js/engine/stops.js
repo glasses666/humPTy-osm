@@ -64,6 +64,43 @@ export const stopFromData = (data) => {
     }
 }
 
+// The name of a collection's place, for comparing: without case and
+// punctuation, and without its refs, which its two directions do not share.
+// "" when it has none.
+const placeName = (collection) => {
+    const name = [bestOf(collection), collection.stop].map((element) => element?.tags?.name?.trim()).find(Boolean)
+    return name ? normalizeName(name, { lower: true, special: true, whitespace: true }) : ""
+}
+
+// How far apart the stops for the two directions of a street can be.
+const NAMESAKE_DISTANCE = 150 // meters
+
+// Whether two collections have the same name, close to each other: two halves
+// or two bays of a stop, or the stops for its two directions.
+export const isSamePlace = (a, b) =>
+    placeName(a) !== "" && placeName(a) === placeName(b) && haversineDistance(bestOf(a).latLng, bestOf(b).latLng) <= NAMESAKE_DISTANCE
+
+// The stops with a platform that are not on the route, and have the name of
+// one that is, close to it: mostly the same place in the other direction. The
+// other bays of a station can be among them.
+export const findNamesakes = (collections) => {
+    const onRoute = collections.filter((c) => bestOf(c)?.member)
+    const memberKeys = new Set(onRoute.map((c) => typedId(bestOf(c))))
+    const byName = new Map()
+    for (const collection of onRoute) {
+        const name = placeName(collection)
+        if (name === "") continue
+        if (byName.has(name)) byName.get(name).push(collection)
+        else byName.set(name, [collection])
+    }
+    return collections.filter(
+        (c) =>
+            c.platform &&
+            !memberKeys.has(typedId(c.platform)) &&
+            byName.get(placeName(c))?.some((other) => haversineDistance(bestOf(other).latLng, c.platform.latLng) <= NAMESAKE_DISTANCE),
+    )
+}
+
 const isSubset = (a, b) => {
     for (const item of a) if (!b.has(item)) return false
     return true
@@ -97,6 +134,32 @@ const hasWords = (name, other) => {
 
 // Whether another name has the words of a name in another order.
 const reordered = (name, other) => hasWords(name, other) && !wordsInOrder(name, other)
+
+// The local_ref of a stop, such as the letter of a London stop or the number
+// of a bay. A stop position that serves two platforms can have both: "A;B".
+const localRefsOf = (stop) =>
+    (stop.tags.local_ref ?? "")
+        .split(";")
+        .map((ref) => normalizeName(ref, { lower: true, special: true, number: true, whitespace: true }))
+        .filter(Boolean)
+
+// How the local_refs of the platforms in one group go with those of the stop
+// positions in another, and the other way round: "same" when some are the
+// same, "different" when any platform and stop position have none in common,
+// null when they do not say.
+// (https://github.com/watmildon/humPTy-osm/issues/75)
+const compareLocalRefs = (group, other) => {
+    let result = null
+    for (const a of group)
+        for (const b of other) {
+            if (a.public_transport === b.public_transport) continue
+            const [refs, otherRefs] = [localRefsOf(a), localRefsOf(b)]
+            if (refs.length === 0 || otherRefs.length === 0) continue
+            if (!refs.some((ref) => otherRefs.includes(ref))) return "different"
+            result = "same"
+        }
+    return result
+}
 
 // For each primary element, the element that goes with it (or null).
 const assign = (primary, elements, allowElementReuse) => {
@@ -172,20 +235,33 @@ export const buildStopCollections = (stops, memberKeys = new Set()) => {
             // that match equally well, the ones with its words in its order
             // come first. The order in which names expand goes by the five
             // best matches as they are.
-            // -> [[key, the names it may expand into, their total score]]
+            // A name never expands into one with another local_ref, however
+            // alike they are: "Markham Street KN" and "Markham Street KB" are
+            // the two sides of the street. Those with the same local_ref find
+            // each other first, all the matches there are, so that no other
+            // name takes the place.
+            // -> [[key, the names it may expand into, their total score, all the matches]]
             const expandData = keys.map((key) => {
                 const matches = extract(key, keys, { scoreCutoff: 89, limit: null })
                 const total = matches.slice(0, 5).reduce((sum, t) => sum + t[1], 0)
                 // stable: otherwise as extract orders them
                 matches.sort((a, b) => b[1] - a[1] || reordered(key, a[0]) - reordered(key, b[0]))
-                return [key, matches.slice(0, 5), total]
+                return [key, matches.slice(0, 5), total, matches]
             })
             // highest total score first, then the shortest name
             expandData.sort((a, b) => b[2] - a[2] || Array.from(a[0]).length - Array.from(b[0]).length)
 
-            for (const [expandKey, matches] of expandData) {
+            // One with several local_refs goes first: it belongs to each of them.
+            const refCount = ([key]) => new Set(nameGroups.get(key).flatMap(localRefsOf)).size
+            const expansions = [
+                ...[...expandData].sort((a, b) => refCount(b) - refCount(a)).map(([key, , , matches]) => [key, matches, true]),
+                ...expandData.map(([key, matches]) => [key, matches, false]),
+            ]
+
+            for (const [expandKey, matches, sameLocalRef] of expansions) {
                 const expandNumbers = extractNumbers(expandKey)
                 const expandGroup = nameGroups.get(expandKey)
+                if (!expandGroup) continue // expanded already, by its local_ref
                 const expandKinds = new Set(expandGroup.map((s) => s.public_transport))
                 let expanded = false
 
@@ -198,6 +274,9 @@ export const buildStopCollections = (stops, memberKeys = new Set()) => {
                     // skip if the target group was expanded itself
                     const targetGroup = nameGroups.get(targetKey)
                     if (!targetGroup || targetGroup.length === 0) return false
+
+                    const localRefs = compareLocalRefs(expandGroup, targetGroup)
+                    if (localRefs === "different" || (sameLocalRef && localRefs !== "same")) return false
 
                     // expand only if the target doesn't share any public_transport types
                     return !targetGroup.some((s) => expandKinds.has(s.public_transport))

@@ -4,8 +4,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
+import { createEngine } from "../static/js/engine/engine.js"
 import {
     describeDataAge,
+    describeDownload,
+    describeDownloadError,
     describeEngineError,
     describeEngineErrorHtml,
     escapeHtml,
@@ -240,4 +243,59 @@ test("an error without a remedy, or with a code this page does not know, is show
     assert.equal(describeEngineError({ status: 500, detail: "Something new", code: "from_a_later_engine" }), "Something new (500)")
     // no status: the network, or something that is not an answer of a server
     assert.equal(describeEngineError({ status: 0, detail: "Could not reach Overpass (timeout). Check your connection.", code: "overpass_unreachable" }), "Could not reach Overpass (timeout). Check your connection.")
+})
+
+// https://github.com/watmildon/humPTy-osm/issues/42
+test("the download bar tells a slow download from one that fails, and always has a way out", () => {
+    const buttons = ({ retry, stop, dismiss }) => [retry, stop, dismiss]
+
+    const slow = describeDownload({ stage: "downloading" })
+    assert.deepEqual([slow.title, slow.detail], ["Downloading map data...", ""])
+    assert.deepEqual(buttons(slow), [null, "Stop", null])
+
+    const again = describeDownload({ stage: "downloading", error: "The server is busy (504)", attempt: 3 })
+    assert.equal(again.detail, "Trying again after an error (attempt 3 of 8).")
+
+    const waiting = describeDownload({ stage: "waiting", error: "The server is busy (504)", seconds: 8 })
+    assert.equal(waiting.title, "Downloading map data failed")
+    assert.equal(waiting.detail, "The server is busy (504)\nTrying again in 8 s.")
+    assert.deepEqual(buttons(waiting), ["Try now", "Stop", null])
+
+    const failed = describeDownload({ stage: "stopped", error: "The server is busy (504)" })
+    assert.equal(failed.title, "Map data could not be downloaded")
+    assert.equal(failed.detail, "The server is busy (504)\nThe map around the ways you added is missing.")
+    assert.deepEqual(buttons(failed), ["Try again", null, "Dismiss"])
+
+    // by the user: nothing went wrong
+    const stopped = describeDownload({ stage: "stopped" })
+    assert.deepEqual([stopped.title, stopped.detail], ["Download stopped", "The map around the ways you added is missing."])
+})
+
+test("the download bar gives the engine's reason once, and leaves out its advice to try again", async () => {
+    // the engine's own errors, so that a change of its wording shows up here
+    const errorOf = async (status, settings) => {
+        const engine = createEngine({ transport: async () => ({ status, text: "" }) })
+        await engine.call("configure", settings)
+        return (await engine.dispatch("routes_in_view", { bounds: { minlat: 1, minlon: 1, maxlat: 1.01, maxlon: 1.01 } })).error
+    }
+    const overpass = { overpassUrls: ["https://a.example/api", "https://b.example/api"] }
+    const cases = [
+        [504, { usePostpass: true }, 'The Postpass server is overloaded or unavailable (504). You can also set "Download from" to Overpass in Settings.'],
+        [400, { usePostpass: true }, 'The Postpass server rejected the query (400). You can also set "Download from" to Overpass in Settings.'],
+        [
+            504,
+            overpass,
+            "The Overpass server is overloaded or unavailable (504). Tried 2 endpoints: 1. status 504, 2. status 504. You can also set a different Overpass endpoint in Settings.",
+        ],
+        [
+            429,
+            overpass,
+            "The Overpass server is rate limiting requests (429). Tried 2 endpoints: 1. status 429, 2. status 429. You can also set a different Overpass endpoint in Settings.",
+        ],
+    ]
+    for (const [status, settings, expected] of cases) assert.equal(describeDownloadError(await errorOf(status, settings)), expected)
+
+    // a status that the text does not have is still given
+    assert.equal(describeDownloadError({ status: 500, detail: "Something new" }), "Something new (500)")
+    assert.equal(describeDownloadError(new Error("broken")), "broken")
 })

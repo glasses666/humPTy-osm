@@ -3,12 +3,12 @@
 // localStorage and sent only to the OpenStreetMap API.
 import { config } from "../../config.js"
 import { KEY_PREFIX } from "./core/storageKeys.js"
+import { OSM_API_URL } from "./engine/config.js"
 
 const TOKEN_KEY = `${KEY_PREFIX}osmAccessToken`
 const PENDING_KEY = `${KEY_PREFIX}oauthPending`
 const SCOPES = "read_prefs write_api"
 const OSM_WEBSITE = "https://www.openstreetmap.org"
-const OSM_API = "https://api.openstreetmap.org/api"
 
 const redirectUri = () => {
     const path = window.location.pathname.replace(/index\.html$/, "")
@@ -104,7 +104,7 @@ export const fetchUser = async () => {
     if (!token) return null
 
     try {
-        const resp = await fetch(`${OSM_API}/0.6/user/details.json`, {
+        const resp = await fetch(`${OSM_API_URL}/0.6/user/details.json`, {
             headers: { Authorization: `Bearer ${token}` },
         })
         if (resp.status === 401 || resp.status === 403) {

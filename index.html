@@ -245,7 +245,8 @@
             <textarea class="form-control font-monospace small" id="settings-overpass-urls" name="overpass-urls"
               rows="3" spellcheck="false" placeholder="https://example.org/api/interpreter"></textarea>
             <div class="form-text">
-              One interpreter URL per line. They are tried in order. Leave empty to use the default:
+              One interpreter URL per line. They are tried in order; one that
+              failed in the last few minutes is tried last. Leave empty to use the default:
               <pre class="settings-defaults mb-0 mt-1" data-default="overpass"></pre>
             </div>
           </div>

@@ -16,7 +16,6 @@ export const downloadOsmChange = (button) => {
     call("download_osm_change", {
         relationId: relationId,
         route: session.route,
-        tags: session.tags,
         relationVersion: session.baseVersion,
     })
         .then((osmChange) => {

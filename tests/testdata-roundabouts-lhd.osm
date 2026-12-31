@@ -759,7 +759,7 @@
     <tag k='ref' v='R4' />
     <tag k='name' v='Test 4: another route enters from another arm' />
     <tag k='_test_notes' v='R is drawn from node w. Another bus route, Y, R, V, enters from the south arm and leaves at w.' />
-    <tag k='_test_edit' v='Deselect the pieces of R that the route does not use (from e round by s to w). R is cut only at e: it is drawn from w.' />
+    <tag k='_test_edit' v='Deselect the pieces of R that the route does not use (from e round by s to w). The route cuts R only at e: it is drawn from w.' />
     <tag k='_test_expected' v='Other route: Y, then the piece of R it drives (s-w), then V. R is cut at s too, where Y meets it.' />
     <tag k='_test_id' v='4' />
   </relation>

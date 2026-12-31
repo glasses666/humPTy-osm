@@ -19,7 +19,7 @@ import { DEFAULT_POSTPASS_API_INTERPRETER } from "./config.js"
 import { HttpStatusError } from "./errors.js"
 import { bboxContains, center } from "./geo.js"
 import { batches, gatherLimited } from "./openstreetmap.js"
-import { needsAllMemberWays, relationTags } from "./parentRelations.js"
+import { isDrivenWay, listsWaysInOrder, mayListBothDirections, needsAllMemberWays, relationTags } from "./parentRelations.js"
 import { Overpass, ROUTABLE_HIGHWAY, ROUTABLE_HIGHWAY_DESIGNATED, TRAM_TRACK, checkUrl, collectParents, isRoutable, isRoutableMember, turnInPlaceHighways } from "./overpass.js"
 import { parseXml } from "./xml.js"
 
@@ -461,19 +461,28 @@ export class Postpass extends Overpass {
 
         const parents = collectParents([...relations.values()], [], wayIdSet)
 
-        // Only the neighbours are looked at (to orient the split parts), so only
-        // they are fetched; and every way of a restriction or the like, which
-        // is checked as a whole (see parentRelations.js).
+        // Only the neighbours are looked at, so only they are fetched: the
+        // members next to the way, to orient the split parts, and for a public
+        // transport route also the nearest ways it drives, past any stops
+        // listed between, to see where it crosses a roundabout (see
+        // relationBuilder.cutForOthers). And every way of a restriction or the
+        // like, which is checked as a whole (see parentRelations.js).
         const neighbourIds = new Set()
         for (const relation of relations.values()) {
             const members = relation.member
             if (members.length <= 1) continue
-            if (needsAllMemberWays(relationTags(relation))) {
+            const tags = relationTags(relation)
+            const crossesRoundabouts = listsWaysInOrder(tags) || mayListBothDirections(tags)
+            if (needsAllMemberWays(tags)) {
                 for (const member of members) if (member["@type"] === "way") neighbourIds.add(member["@ref"])
             }
             for (const [i, member] of members.entries()) {
                 if (member["@type"] !== "way" || !wayIdSet.has(member["@ref"])) continue
                 for (const j of [i - 1, i + 1]) if (j >= 0 && j < members.length && members[j]["@type"] === "way") neighbourIds.add(members[j]["@ref"])
+                if (!crossesRoundabouts) continue
+                const before = members.findLast((m, j) => j < i && isDrivenWay(m))
+                const after = members.find((m, j) => j > i && isDrivenWay(m))
+                for (const neighbour of [before, after]) if (neighbour) neighbourIds.add(neighbour["@ref"])
             }
         }
 

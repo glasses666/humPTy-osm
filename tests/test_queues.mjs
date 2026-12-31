@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { MAX_RETRY_INTERVAL, MIN_RETRY_INTERVAL, createDownloadQueue } from "../static/js/core/downloadQueue.js"
+import { MAX_ATTEMPTS, MAX_RETRY_INTERVAL, MIN_RETRY_INTERVAL, createDownloadQueue } from "../static/js/core/downloadQueue.js"
 import { waysEntry } from "../static/js/core/history.js"
 import { createRouteQueue } from "../static/js/core/routeQueue.js"
 import { createSession } from "../static/js/core/session.js"
@@ -337,12 +337,14 @@ const withDownloadQueue = () => {
     const timers = []
     const busy = []
     const errors = []
+    const statuses = []
     const queue = createDownloadQueue({
         session,
         call: engine.call,
         schedule: (fn, milliseconds) => timers.push({ fn, milliseconds }),
         onBusy: (state) => busy.push(state),
         onError: (error) => errors.push(error),
+        onStatus: (status) => statuses.push(status),
     })
     session.open(5)
     session.load(mapData(["0,0"]))
@@ -351,7 +353,7 @@ const withDownloadQueue = () => {
         engine.calls[index].resolve(answerOf(engine.calls[index].model))
         await settle()
     }
-    return { session, queue, timers, busy, errors, add, answer, ...engine }
+    return { session, queue, timers, busy, errors, statuses, add, answer, ...engine }
 }
 
 test("adding a way downloads the map around it and keeps the change", async () => {
@@ -621,4 +623,224 @@ test("a download waiting to be tried again is forgotten when the relation is clo
 
     assert.equal(calls.length, 1)
     assert.deepEqual(busy, [true, false])
+})
+
+test("closing the relation settles its refreshes at once, and a late answer does not end the next one's", async () => {
+    const { session, queue, calls, answer } = withDownloadQueue()
+    const settled = []
+    const follow = (name, refreshed) => refreshed.then((value) => settled.push([name, value]))
+
+    follow("running", queue.refresh()) // not answered before the relation is closed
+    follow("waiting", queue.refresh())
+    session.clear()
+    await settle()
+    assert.deepEqual(settled, [["running", false], ["waiting", false]])
+
+    session.open(6)
+    session.load(mapData(["0,0"]))
+    follow("next", queue.refresh())
+    calls[0].reject(new Error("timeout"))
+    await settle()
+    assert.equal(settled.length, 2, "the next relation's refresh still runs")
+
+    await answer(1)
+    assert.deepEqual(settled.at(-1), ["next", true])
+})
+
+// https://github.com/watmildon/humPTy-osm/issues/42
+const failDownload = async ({ calls }, error = new Error("busy")) => {
+    calls.at(-1).reject(error)
+    await settle()
+    return error
+}
+
+test("a download says what it is doing", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    assert.deepEqual(page.statuses, [{ stage: "downloading", error: null, retryIn: null, attempt: 1 }])
+
+    const error = await failDownload(page)
+    assert.deepEqual(page.statuses.at(-1), { stage: "waiting", error, retryIn: MIN_RETRY_INTERVAL, attempt: 2 })
+
+    page.timers[0].fn()
+    assert.deepEqual(page.statuses.at(-1), { stage: "downloading", error, retryIn: null, attempt: 2 })
+    assert.equal(page.statuses.length, 3)
+
+    await page.answer(1)
+    assert.deepEqual(page.busy, [true, false])
+
+    page.add("6")
+    assert.deepEqual(page.statuses.at(-1), { stage: "downloading", error: null, retryIn: null, attempt: 1 }, "the old error is gone")
+})
+
+test("a wait that ends during a refresh is over, and the download follows the refresh", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    const error = await failDownload(page)
+    const refreshed = page.queue.refresh()
+
+    page.timers[0].fn()
+    assert.equal(page.calls.length, 2, "the refresh still runs")
+    assert.deepEqual(page.statuses.at(-1), { stage: "downloading", error, retryIn: null, attempt: 2 }, "no longer counting down")
+
+    // there is no wait left to cut short
+    page.queue.retry()
+    assert.equal(page.calls.length, 2)
+    assert.equal(page.statuses.length, 3)
+
+    await page.answer(1)
+    assert.equal(await refreshed, true)
+    assert.equal(page.calls.length, 3)
+    assert.deepEqual(page.calls[2].model.downloadTargets, [CELL_A])
+    assert.equal(page.statuses.length, 3)
+})
+
+test("a download that keeps failing stops, and starts again when asked", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    page.add("6") // waits for it
+    let error
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        error = await failDownload(page)
+        if (attempt < MAX_ATTEMPTS) page.timers.at(-1).fn()
+    }
+
+    assert.equal(page.calls.length, MAX_ATTEMPTS)
+    assert.equal(page.timers.length, MAX_ATTEMPTS - 1, "no further attempt is planned")
+    assert.deepEqual(page.statuses.at(-1), { stage: "stopped", error, retryIn: null, attempt: null })
+    assert.deepEqual(page.busy, [true], "there is still map to download")
+
+    page.queue.retry()
+    assert.deepEqual(page.calls.at(-1).model.downloadTargets, [CELL_A, CELL_C], "all that is missing")
+    assert.deepEqual(page.statuses.at(-1), { stage: "downloading", error: null, retryIn: null, attempt: 1 })
+
+    await failDownload(page)
+    assert.equal(page.statuses.at(-1).retryIn, MIN_RETRY_INTERVAL, "counted from the start again")
+    page.timers.at(-1).fn()
+    await page.answer(page.calls.length - 1)
+    assert.deepEqual(page.busy, [true, false])
+})
+
+test("trying again at once does not wait, and leaves no second attempt behind", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    page.queue.retry()
+    assert.equal(page.calls.length, 1, "it is already under way")
+
+    await failDownload(page)
+    page.queue.retry()
+    assert.equal(page.calls.length, 2)
+
+    await failDownload(page)
+    page.timers[0].fn() // of the wait that was cut short
+    assert.equal(page.calls.length, 2)
+    page.timers[1].fn()
+    assert.equal(page.calls.length, 3)
+})
+
+test("a download that is stopped does not come in any more, and can be started again", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    page.queue.stop()
+    assert.deepEqual(page.statuses.at(-1), { stage: "stopped", error: null, retryIn: null, attempt: null })
+    assert.deepEqual(page.busy, [true])
+
+    await page.answer(0)
+    assert.deepEqual(page.session.downloadHistory.history, [["0,0"]], "its answer is dropped")
+    assert.equal(page.session.ways["4"].member, true, "the change stays")
+    assert.equal(page.calls.length, 1)
+
+    page.queue.retry()
+    assert.deepEqual(page.calls[1].model.downloadTargets, [CELL_A])
+    await page.answer(1)
+    assert.deepEqual(page.session.downloadHistory.history, [["0,0", "1,1"]])
+    assert.deepEqual(page.busy, [true, false])
+})
+
+test("the late answer of a stopped download does not end the one started after it", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    page.queue.stop()
+    page.queue.retry()
+    assert.equal(page.calls.length, 2)
+
+    page.calls[0].reject(new Error("timeout"))
+    await settle()
+    assert.deepEqual([page.errors, page.timers], [[], []])
+    page.add("6")
+    assert.equal(page.calls.length, 2, "the second still runs")
+    await page.answer(1)
+    assert.deepEqual(page.calls[2].model.downloadTargets, [CELL_C])
+})
+
+test("a download stopped while it waits is not tried again", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    await failDownload(page)
+    page.queue.stop()
+    page.timers[0].fn()
+    assert.equal(page.calls.length, 1)
+    assert.deepEqual(page.statuses.at(-1), { stage: "stopped", error: null, retryIn: null, attempt: null })
+})
+
+test("the next way added downloads what was stopped as well", async () => {
+    const page = withDownloadQueue()
+    page.add("4")
+    page.queue.stop()
+    page.add("6")
+    assert.deepEqual(page.calls[1].model.downloadTargets, [CELL_A, CELL_C])
+})
+
+test("a stopped download that is dismissed is forgotten, and can be asked for again", async () => {
+    const page = withDownloadQueue()
+    page.queue.dismiss()
+    page.add("4")
+    page.queue.dismiss()
+    assert.deepEqual(page.busy, [true], "only a stopped one can be dismissed")
+
+    page.queue.stop()
+    page.queue.dismiss()
+    assert.deepEqual(page.busy, [true, false])
+    page.queue.retry()
+    assert.equal(page.calls.length, 1)
+
+    page.session.undo()
+    page.session.redo()
+    assert.deepEqual(page.calls[1].model.downloadTargets, [CELL_A])
+    assert.deepEqual(page.busy, [true, false, true])
+})
+
+test("stopping a download leaves a refresh alone", async () => {
+    const page = withDownloadQueue()
+    const running = page.queue.refresh()
+    page.add("4")
+    page.queue.stop()
+    await page.answer(0)
+    assert.equal(await running, true)
+    assert.equal(page.calls.length, 1, "and the download stays stopped")
+
+    // and one that waited for the download goes ahead
+    page.queue.retry()
+    const waiting = page.queue.refresh()
+    assert.equal(page.calls.length, 2)
+    page.queue.stop()
+    assert.equal(page.calls.length, 3)
+    assert.equal(page.calls[2].model.reload, true)
+    await page.answer(2)
+    assert.equal(await waiting, true)
+})
+
+test("closing the relation clears a stopped download, and one that hangs does not hold up the next relation", async () => {
+    const page = withDownloadQueue()
+    page.add("4") // never answered
+    page.session.clear()
+    page.session.open(6)
+    page.session.load(mapData(["0,0"]))
+    page.add("6")
+    assert.equal(page.calls.length, 2)
+    assert.deepEqual(page.calls[1].model.downloadTargets, [CELL_C])
+
+    page.queue.stop()
+    page.session.clear()
+    assert.deepEqual(page.busy, [true, false, true, false])
 })

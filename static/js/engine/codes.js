@@ -18,6 +18,10 @@ export const WARNING_WAYS_AFTER_END = "ways_after_end"
 export const WARNING_WAYS_BEFORE_START = "ways_before_start"
 export const WARNING_END_NOT_REACHED = "end_not_reached"
 export const WARNING_STOPS_FAR_AWAY = "stops_far_away" // extra: the ids of the stops
+// The route passes the stops only on the other side of the road, and there is
+// a sign that they are those of the other direction (see warnings.js). Low.
+// extra: the ids of the stops (https://github.com/watmildon/humPTy-osm/issues/91).
+export const WARNING_STOPS_FAR_SIDE = "stops_far_side"
 export const WARNING_STOPS_NOT_REACHED = "stops_not_reached" // extra: the ids of the stops
 export const WARNING_TOO_FEW_STOPS = "too_few_stops"
 export const WARNING_NOT_ROUNDTRIP = "not_roundtrip"
@@ -27,6 +31,10 @@ export const WARNING_ROUNDTRIP_VALUE = "roundtrip_value"
 // The user took off tags that a route should have (see tags.js). Low. Not
 // given for a relation that never had them. extra: their keys.
 export const WARNING_TAGS_REMOVED = "tags_removed"
+// The route starts or ends at another stop than the relation did, and the tags
+// that describe its ends were not changed with it. Low: they may still fit
+// (https://github.com/watmildon/humPTy-osm/issues/92). extra: their keys.
+export const WARNING_END_TAGS_UNCHANGED = "end_tags_unchanged"
 export const WARNING_UNCHANGED = "unchanged"
 // The relation has members that this editor did not load, as a stop or as a
 // way to drive on, and so cannot show or change: they are kept as they are,
@@ -67,13 +75,14 @@ export const WARNING_TURN_RESTRICTION_AVOIDED = "turn_restriction_avoided"
 // member stop in between: a detour that serves nothing, which mostly means
 // that ways are selected that the route does not take. Low: a bus may turn
 // round like that. extra: the ids of the ways.
+export const WARNING_DOUBLED_BACK = "doubled_back"
+
 // The relation lists some ways more times than the route drives them, so that
 // the change would take a pass out of it: a second lap of a loop that reaches
 // no new stop, say (https://github.com/watmildon/humPTy-osm/issues/78). Low: the
 // relation may be what is wrong. extra: one piece of each of those ways, as
 // the route drives it.
 export const WARNING_WAYS_DRIVEN_LESS = "ways_driven_less"
-export const WARNING_DOUBLED_BACK = "doubled_back"
 
 // The ways are too many to choose between: the search for the route gave up
 // (see route.MAX_SEARCH_STEPS). The route is the best one it had by then,

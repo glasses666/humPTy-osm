@@ -6,6 +6,7 @@ import {
     SEVERITY_UNCHANGED,
     WARNING_DOUBLED_BACK,
     WARNING_END_NOT_REACHED,
+    WARNING_END_TAGS_UNCHANGED,
     WARNING_MEMBERS_NOT_LOADED,
     WARNING_NOT_ROUNDTRIP,
     WARNING_RELATION_CHECK_ROUNDABOUT,
@@ -14,6 +15,7 @@ import {
     WARNING_ROUNDTRIP_VALUE,
     WARNING_SEARCH_STOPPED,
     WARNING_STOPS_FAR_AWAY,
+    WARNING_STOPS_FAR_SIDE,
     WARNING_STOPS_NOT_REACHED,
     WARNING_TAGS_REMOVED,
     WARNING_TOO_FEW_STOPS,
@@ -27,11 +29,13 @@ import {
 } from "./codes.js"
 import { baseWayId } from "./elementId.js"
 import { latLngKey } from "./geo.js"
+import { normalizeName } from "./names.js"
+import { TRAM_TRACK } from "./overpass.js"
 import { relationLabel } from "./parentRelations.js"
 import { endsWhereItStarts, isRoundtrip } from "./relationBuilder.js"
-import { bestOf, typedId } from "./stops.js"
-import { sortStopsOnPath } from "./stopsOnPath.js"
-import { DESCRIPTIVE_KEYS } from "./tags.js"
+import { bestOf, isSamePlace, isStopRole, typedId } from "./stops.js"
+import { isClearlyOnFarSide, isOnKerbSide, sortStopsOnPath } from "./stopsOnPath.js"
+import { DESCRIPTIVE_KEYS, tagValue } from "./tags.js"
 import { WAY_ROLES } from "./turnPoints.js"
 
 const FAR_AWAY_THRESHOLD = 120 // meters
@@ -240,6 +244,9 @@ const misplacedEnds = (route, ways, unusedWayIds, endWayId) => {
 // Times are passes: pieces of one way driven one after the other are one, and
 // the same piece again directly after itself (the route turning round) starts
 // another. So a way driven in two parts at different times counts twice.
+// A way is also driven at least as often as any one of its pieces: one that is
+// a street with a loop at its end is driven along the street, round the loop
+// and back along the street in a row, and is listed twice, out and back.
 const waysDrivenLess = (route, relationMembers) => {
     const listed = new Map()
     for (const member of relationMembers) {
@@ -248,19 +255,134 @@ const waysDrivenLess = (route, relationMembers) => {
         listed.set(id, (listed.get(id) ?? 0) + 1)
     }
 
-    const driven = new Map() // OSM way id -> { passes, piece }
+    const driven = new Map() // OSM way id -> { passes, piece, times: Map of piece -> times driven }
     let previous = null
     for (const { way } of route.ways) {
         const id = baseWayId(way.id)
+        const entry = driven.get(id) ?? { passes: 0, piece: way.id, times: new Map() }
+        driven.set(id, entry)
+        entry.times.set(way.id, (entry.times.get(way.id) ?? 0) + 1)
         const before = previous
         previous = way.id
         if (before !== null && baseWayId(before) === id && before !== way.id) continue
-        const entry = driven.get(id)
-        if (entry) entry.passes++
-        else driven.set(id, { passes: 1, piece: way.id })
+        entry.passes++
     }
 
-    return [...driven].filter(([id, { passes }]) => passes < (listed.get(id) ?? 0)).map(([, { piece }]) => piece)
+    return [...driven].filter(([id, { passes, times }]) => Math.max(passes, ...times.values()) < (listed.get(id) ?? 0)).map(([, { piece }]) => piece)
+}
+
+// A platform this close to a road is beside it, and on one side of it. Farther
+// off it is in a station or a yard, or across another road.
+const BESIDE_ROAD = 25 // meters
+
+// The stops that are likely those of the other direction: the route only passes
+// them on the other side of the road. That alone says little: platforms between
+// the tracks, bus stations and stops on the left of a one-way street are right
+// as they are. So there has to be a sign as well:
+//   - the route could come the other way: a bus, on a road that is not one-way.
+//     A tram track says little, as trams have platforms on either side.
+//   - or there is a stop of the same name that is not on the route, and that
+//     the route passes on the kerb side. This one finds the stops on the other
+//     carriageway of a divided road.
+// And not where the route starts or ends: there one stop often serves both
+// directions, and a bus may turn round, or stand, on the other side.
+// The sides are read from the route, not from the search, which does not count
+// a stop that is passed on the way back from a U-turn.
+// namesakes: see stops.findNamesakes. -> the stops' ids ("node/104")
+const stopsOfOtherDirection = (route, collections, namesakes) => {
+    const ways = new Map() // each once, though the route may drive it again
+    const driven = new Set()
+    for (const { way, reversed_latLngs } of route.ways) {
+        ways.set(way.id, way)
+        driven.add(`${way.id}:${!reversed_latLngs}`)
+    }
+    const entriesOf = (list) => sortStopsOnPath(list, [...ways.values()], { alongStopPosition: true })
+    const isServed = (entry) => [true, false].some((forward) => driven.has(`${entry.neighborId}:${forward}`) && isOnKerbSide(entry, forward))
+    const isBeside = (entry) => entry.distanceFromNeighbor <= BESIDE_ROAD
+    const keyOf = (entry) => typedId(bestOf(entry.collection))
+
+    const entries = entriesOf(collections)
+    const served = new Set(entries.filter(isServed).map(keyOf))
+    const passedOnFarSide = entries.filter(
+        (entry) => entry.collection.platform && !entry.also && !served.has(keyOf(entry)) && isClearlyOnFarSide(entry.collection.platform.latLng, route.latLngs),
+    )
+    if (passedOnFarSide.length === 0) return []
+
+    const ends = [route.busStops[0], route.busStops.at(-1)].filter(Boolean)
+    const isAtEnd = ({ collection }) => ends.some((end) => typedId(bestOf(end)) === typedId(bestOf(collection)) || isSamePlace(end, collection))
+    const farSide = passedOnFarSide.filter((entry) => !isAtEnd(entry))
+
+    const isBus = !TRAM_TRACK.includes(route.tags.route)
+    const nearSide = entriesOf(namesakes).filter((entry) => isBeside(entry) && isServed(entry)).map((entry) => entry.collection)
+    const likely = farSide.filter(
+        (entry) => (isBus && isBeside(entry) && ways.get(entry.neighborId).oneway === 0) || nearSide.some((other) => isSamePlace(entry.collection, other)),
+    )
+    return [...new Set(likely.map(keyOf))]
+}
+
+// Is the text in the name, as whole words?
+const isInName = (text, name) => {
+    const [part, whole] = [text, name].map((value) => normalizeName(value, { lower: true, special: true, whitespace: true }))
+    return part !== "" && ` ${whole} `.includes(` ${part} `)
+}
+
+// A name that says where the route goes, whatever its other tags: "Bus 1: A => B".
+const NAMES_ENDS = /=>|->|→|⇒/
+
+// The route starts or ends at another stop than the relation did, and the tags
+// that describe its ends are as they were: from or to, and the name. Whether
+// they still fit is for the user to say: they are often not a stop's name
+// ("Downtown Seattle"), so they are not compared with the stop that was there.
+// Only where the new stop's name has all of from (or to) in it, as another bay
+// of the same station does, that end is taken to be described still.
+//
+// An end has moved when the stop there is new on the route, when the one that
+// was there is gone, or when the two ends have changed places. Not when both
+// are still on the route otherwise: many relations list their stops out of
+// order, and are put in order without the user having changed anything.
+// The stop position and the platform of one stop are the same end. Hidden
+// members are left out: the route cannot start or end at them.
+// -> a warning, or null
+const endTagsUnchanged = (route, collections, relationMembers, hiddenMembers) => {
+    const hidden = new Set(hiddenMembers.map(typedId))
+    const stopKeys = (members) => members.filter((member) => isStopRole(member.role) && !hidden.has(typedId(member))).map(typedId)
+    const before = stopKeys(relationMembers)
+    const now = stopKeys(route.members)
+    if (before.length === 0 || now.length === 0) return null
+
+    // a stop's elements: itself, and the other half of its pair
+    const elementsOf = (key) => collections.map((c) => [c.platform, c.stop].filter(Boolean)).filter((pair) => pair.some((element) => typedId(element) === key)).flat()
+    const isAmong = (key, keys) => keys.includes(key) || elementsOf(key).some((element) => keys.includes(typedId(element)))
+    const isSame = (key, other) => isAmong(key, [other])
+    // the first way tells a route that was turned round from stops listed backwards
+    const firstWay = (members) => baseWayId(members.find((member) => member.type === "way" && !isStopRole(member.role) && !hidden.has(typedId(member)))?.id)
+    const reversed = isSame(now[0], before.at(-1)) && isSame(now.at(-1), before[0]) && firstWay(route.members) !== firstWay(relationMembers)
+
+    const changes = route.tagChanges ?? {}
+    // the relation's own value of a tag that the user left alone, else null
+    const unchangedValue = (key) => (Object.hasOwn(changes, key) ? null : tagValue(route.tags, key))
+    const name = unchangedValue("name")
+    const hasEnds = ["from", "to"].some((key) => tagValue(route.tags, key) !== null || Object.hasOwn(changes, key))
+
+    const moved = []
+    const keys = []
+    for (const [index, verb, key] of [
+        [0, "starts", "from"],
+        [-1, "ends", "to"],
+    ]) {
+        const [stop, old] = [now.at(index), before.at(index)]
+        if (isSame(stop, old) || (!reversed && isAmong(stop, before) && isAmong(old, now))) continue
+
+        const stopName = elementsOf(stop).map((element) => element.tags?.name?.trim()).find(Boolean) ?? null
+        const value = unchangedValue(key)
+        if (value !== null && stopName !== null && isInName(value, stopName)) continue
+
+        moved.push(`${verb} at ${stopName === null ? "another stop" : `"${stopName}"`}`)
+        if (value !== null) keys.push(key)
+    }
+    if (moved.length > 0 && name !== null && (hasEnds || NAMES_ENDS.test(name))) keys.push("name")
+    if (keys.length === 0) return null
+    return warning(SEVERITY_LOW, WARNING_END_TAGS_UNCHANGED, `The route now ${moved.join(" and ")}. Check that these tags still fit: ${keys.join(", ")}`, keys)
 }
 
 // ways: Map of id -> way (the members); collections: the member stops;
@@ -268,7 +390,8 @@ const waysDrivenLess = (route, relationMembers) => {
 // them that were not loaded (see relationBuilder.keepHiddenMembers).
 // search: { restrictions: the turn restrictions the search was given, broken:
 // those the path breaks, doubledBack: the ways it drives out and back for no
-// stop, stopped: whether it gave up, all three as route.searchRoute gives them }
+// stop, stopped: whether it gave up, all three as route.searchRoute gives them;
+// namesakes: the stops off the route with the name of one on it }
 export const checkForIssues = (route, ways, endWayId, collections, relationMembers, hiddenMembers = [], search = {}) => {
     const warnings = []
     if (search.stopped)
@@ -323,6 +446,19 @@ export const checkForIssues = (route, ways, endWayId, collections, relationMembe
             ),
         )
 
+    const farSide = stopsOfOtherDirection(route, collections, search.namesakes ?? [])
+    if (farSide.length > 0)
+        warnings.push(
+            warning(
+                SEVERITY_LOW,
+                WARNING_STOPS_FAR_SIDE,
+                farSide.length === 1
+                    ? "A stop is on the other side of the road. Check that it is not the one for the opposite direction."
+                    : "Some stops are on the other side of the road. Check that they are not the ones for the opposite direction.",
+                farSide,
+            ),
+        )
+
     // The stops that were given and are not in the route. Counted, not just
     // looked up: a platform can be in two collections (with the stop position
     // on each of two tracks), and one of them being reached does not make the
@@ -351,6 +487,12 @@ export const checkForIssues = (route, ways, endWayId, collections, relationMembe
 
     const removed = DESCRIPTIVE_KEYS.filter((key) => route.tagChanges?.[key] === null)
     if (removed.length > 0) warnings.push(warning(SEVERITY_LOW, WARNING_TAGS_REMOVED, `You removed tags that a route should have: ${removed.join(", ")}`, removed))
+
+    // Not while the route has errors: where it starts and ends is not settled.
+    if (warnings.every(({ severity }) => severity === SEVERITY_LOW)) {
+        const endTags = endTagsUnchanged(route, collections, relationMembers, hiddenMembers)
+        if (endTags) warnings.push(endTags)
+    }
 
     // Each member once, with its role, which the page shows with it.
     const hidden = new Map()

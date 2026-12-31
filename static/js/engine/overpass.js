@@ -380,7 +380,17 @@ const getDownloadTriggers = (bbs, cells, ways) => {
 }
 
 const SERVICE = "Overpass"
-const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504])
+// These pass: the server is busy, or down for the moment.
+const BUSY_STATUS = new Set([408, 429, 500, 502, 503, 504])
+
+// How long an endpoint that failed is tried after the others.
+const FAILED_ENDPOINT_WAIT = 300 // seconds
+
+// What went wrong at an endpoint, in a few words and without its URL.
+const reasonOf = (error) => {
+    if (error instanceof HttpStatusError) return error.reason ?? `status ${error.statusCode}`
+    return error.reason === "TimeoutError" ? "no answer in time" : "could not be reached"
+}
 
 export const makeSession = () => randomHex(16)
 
@@ -396,6 +406,7 @@ export class Overpass {
         this.request = request
         this.log = log
         this.urls = [DEFAULT_OVERPASS_API_INTERPRETER]
+        this.failedAt = new Map() // url -> when it failed last
         // timestamp_osm_base of the most recent JSON response
         this.lastTimestamp = null
         this.cellsCache = new TtlCache({ maxsize: 1024, ttl: 7200 }) // 2 hours
@@ -403,7 +414,14 @@ export class Overpass {
         this.parentsCache = new TtlCache({ maxsize: 1024, ttl: 60 }) // by way
     }
 
+    // in seconds
+    now() {
+        return performance.now() / 1000
+    }
+
+    // Also gives every endpoint a new chance.
     clearCaches() {
+        this.failedAt.clear()
         this.cellsCache.clear()
         this.relationCache.clear()
         this.parentsCache.clear()
@@ -415,53 +433,66 @@ export class Overpass {
         this.urls = urls.length > 0 ? urls : [DEFAULT_OVERPASS_API_INTERPRETER]
     }
 
-    // Runs a query, trying each configured endpoint in order. Returns the
-    // decoded JSON document: every query asks for JSON, so that there is one
-    // way of reading answers. Overpass reports some failures (timeouts, out of
-    // memory) with status 200 and a "remark", so those are treated like server
-    // errors: read as they are, they would look like an answer with nothing in it.
+    // Runs a query, and returns the decoded JSON document. Tries the endpoints
+    // in the order they are configured, until one answers. Whatever goes wrong
+    // at one, the next may still do: a server can turn away this page or this
+    // user (403), be gone (404), or be too old for the query (400). Those that
+    // failed a moment ago go last, so that a server that is down does not hold
+    // up every download (https://github.com/watmildon/humPTy-osm/issues/49).
     async _post(query, timeout) {
-        let lastError = null
-        for (const [i, url] of this.urls.entries()) {
-            const label = `[OVERPASS] Endpoint ${i + 1}/${this.urls.length}`
-            let r
+        const failedLately = (url) => this.failedAt.get(url) > this.now() - FAILED_ENDPOINT_WAIT
+        const endpoints = [...this.urls.entries()]
+        const inOrder = [...endpoints.filter(([, url]) => !failedLately(url)), ...endpoints.filter(([, url]) => failedLately(url))]
+
+        const failures = []
+        for (const [i, url] of inOrder) {
             try {
-                r = await this.request(SERVICE, "POST", url, { form: { data: query }, timeout })
+                const data = await this._postTo(url, query, timeout)
+                this.failedAt.delete(url)
+                this.lastTimestamp = data.osm3s?.timestamp_osm_base || null
+                return data
             } catch (error) {
-                if (!(error instanceof NetworkError)) throw error
-                this.log(`${label} unreachable (${error.reason})`)
-                lastError = error
-                continue
+                if (!(error instanceof NetworkError || error instanceof HttpStatusError)) throw error
+                this.log(`[OVERPASS] Endpoint ${i + 1}/${this.urls.length} failed: ${reasonOf(error)}`)
+                this.failedAt.set(url, this.now())
+                failures.push([i, error])
             }
-            if (RETRYABLE_STATUS.has(r.statusCode)) {
-                this.log(`${label} responded with status ${r.statusCode}`)
-                lastError = new HttpStatusError(SERVICE, r.statusCode)
-                continue
-            }
-            r.raiseForStatus()
-
-            let data
-            try {
-                data = r.json()
-            } catch {
-                this.log(`${label} returned a response that is not JSON`)
-                lastError = new HttpStatusError(SERVICE, 502)
-                continue
-            }
-            const remark = data.remark ?? ""
-            if (remark.startsWith("runtime error")) {
-                this.log(`${label} failed: ${remark.slice(0, 200)}`)
-                lastError = new HttpStatusError(SERVICE, 504)
-                continue
-            }
-
-            this.lastTimestamp = data.osm3s?.timestamp_osm_base || null
-            return data
         }
-        throw lastError
+
+        // One that is only busy is the one to tell about: waiting helps there.
+        failures.sort((a, b) => a[0] - b[0])
+        const errors = failures.map(([, error]) => error)
+        const error = errors.findLast((e) => e instanceof HttpStatusError && BUSY_STATUS.has(e.statusCode)) ?? errors.at(-1)
+        if (errors.length > 1) error.attempts = errors.map(reasonOf)
+        throw error
     }
 
-    // The two methods below are the data source: postpass.js overrides them.
+    // Runs a query at one endpoint. Every query asks for JSON, so that there is
+    // one way of reading answers. Overpass reports some failures (timeouts, out
+    // of memory) with status 200 and a "remark", so those are treated like
+    // server errors: read as they are, they would look like an answer with
+    // nothing in it. So is an answer that does not come from Overpass.
+    async _postTo(url, query, timeout) {
+        const r = await this.request(SERVICE, "POST", url, { form: { data: query }, timeout })
+        r.raiseForStatus()
+
+        let data = null
+        try {
+            data = r.json()
+        } catch {
+            // not JSON: see below
+        }
+        const remark = String(data?.remark ?? "")
+        if (remark.startsWith("runtime error")) {
+            this.log(`[OVERPASS] ${remark.slice(0, 200)}`)
+            throw Object.assign(new HttpStatusError(SERVICE, 504), { reason: "the query ran out of time or memory" })
+        }
+        if (!Array.isArray(data?.elements)) throw Object.assign(new HttpStatusError(SERVICE, 502), { reason: "not an Overpass answer" })
+        return data
+    }
+
+    // The data source is four methods, which postpass.js overrides: the two
+    // below, queryRoutesInBox and _queryParents.
 
     // The relation's member ways, as objects with "id" and "bounds".
     async _queryRelationWayBounds(relationId) {

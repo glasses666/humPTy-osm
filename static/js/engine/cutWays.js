@@ -121,6 +121,9 @@ export const cutMemberIds = (path) => {
     return result
 }
 
+// Does the route split any OSM way? Its member list says: it names the pieces.
+export const splitsWays = (route) => (route.members ?? []).some((member) => member.type === "way" && splitElementId(member.id).extraNum !== null)
+
 // The nodes of a way from those of its pieces, which share their end nodes.
 export const joinedNodes = (pieces) => pieces.flatMap((piece, i) => (i === 0 ? piece.nodes : piece.nodes.slice(1)))
 
