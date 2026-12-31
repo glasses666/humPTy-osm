@@ -9,6 +9,7 @@ import {
     ERROR_RELATION_CONFLICT,
     ERROR_WAY_CONFLICT,
 } from "../engine/codes.js"
+import { MAX_ATTEMPTS } from "./downloadQueue.js"
 
 // OSM data (names, tags) is written by anyone. Escape it before putting it into HTML.
 export const escapeHtml = (text) =>
@@ -122,6 +123,33 @@ const ERROR_ADVICE = {
 export const describeEngineError = ({ status, detail, code }) => {
     const advice = ERROR_ADVICE[code]
     return `${detail}${advice ? ` ${advice}` : ""}${status ? ` (${status})` : ""}`
+}
+
+// Why a download of more map failed, for the download bar: as above, but
+// without the engine's advice to try again, as the bar says when that happens
+// and has a button for it, and without the status where the detail has it.
+export const describeDownloadError = (error) => {
+    if (error.detail === undefined) return String(error.message ?? error)
+    const detail = error.detail.replace(/ (Try again later|Wait a minute and try again)\./, "")
+    return describeEngineError({ ...error, detail, status: detail.includes(`(${error.status})`) ? 0 : error.status })
+}
+
+// What the download bar says about a download of more map, by its status (see
+// downloadQueue.js). error: why the last attempt failed, as text, or null.
+// seconds: until the next attempt. -> { title, detail, retry, stop, dismiss },
+// the last three being the labels of its buttons, or null for one it does not have.
+export const describeDownload = ({ stage, error = null, seconds = 0, attempt = 1 }) => {
+    if (stage === "waiting")
+        return { title: "Downloading map data failed", detail: `${error}\nTrying again in ${seconds} s.`, retry: "Try now", stop: "Stop", dismiss: null }
+    if (stage === "stopped")
+        return {
+            title: error ? "Map data could not be downloaded" : "Download stopped",
+            detail: `${error ? `${error}\n` : ""}The map around the ways you added is missing.`,
+            retry: "Try again",
+            stop: null,
+            dismiss: "Dismiss",
+        }
+    return { title: "Downloading map data...", detail: error ? `Trying again after an error (attempt ${attempt} of ${MAX_ATTEMPTS}).` : "", retry: null, stop: "Stop", dismiss: null }
 }
 
 // The same as HTML. An error about one object of OpenStreetMap (element:

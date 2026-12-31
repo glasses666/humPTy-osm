@@ -447,16 +447,5 @@ const osmButton = createElementFromHTML(`
 osmButton.firstElementChild.onclick = () => openInOpenStreetMap()
 map.addControl(control(osmButton), "top-right")
 
-// data download progress
-const downloadBar = createElementFromHTML(`
-    <div class="maplibregl-ctrl maplibregl-ctrl-group download-bar d-none">
-        <p class="mb-0">Downloading map data...</p>
-        <div class="progress" style="height:8px">
-            <div class="progress-bar progress-bar-striped progress-bar-animated" style="width:100%"></div>
-        </div>
-    </div>`)
-map.addControl(control(downloadBar), "bottom-right")
-
-export const showDownloadBar = () => downloadBar.classList.remove("d-none")
-
-export const hideDownloadBar = () => downloadBar.classList.add("d-none")
+// Puts an element of the page in a corner of the map.
+export const addMapControl = (element, position) => map.addControl(control(element), position)
