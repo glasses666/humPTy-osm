@@ -505,11 +505,11 @@ export class Overpass {
     // -> { bounds, downloadHistory, downloadTriggers, ways (Map), idMap (Map), stopCollections, restrictions }
     // restrictions: the turn restrictions that hold for the route's vehicles (see turnRestrictions.js)
     queryRelation(relationId, downloadHistory, downloadTargets, routeType, { version = null, memberStops = async () => [], memberWays = new Set(), trolleybus = false } = {}) {
-        const key = JSON.stringify(trolleybus ? [relationId, version, downloadHistory, downloadTargets, routeType, true] : [relationId, version, downloadHistory, downloadTargets, routeType])
+        const key = JSON.stringify([relationId, version, downloadHistory, downloadTargets, routeType, trolleybus])
         return this.relationCache.get(key, () => this._queryRelation(relationId, downloadHistory, downloadTargets, routeType, memberStops, memberWays, trolleybus))
     }
 
-    async _queryRelation(relationId, downloadHistory, downloadTargets, routeType, memberStops, memberWays, trolleybus = false) {
+    async _queryRelation(relationId, downloadHistory, downloadTargets, routeType, memberStops, memberWays, trolleybus) {
         let relationWayMembers
         let cells
 
