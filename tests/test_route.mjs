@@ -1984,6 +1984,40 @@ for (const [source, settings] of SOURCES) {
             [["turn_restriction_avoided", [2], ["11"], at(2)]],
         )
     })
+
+    test(`${source}: a U-turn that the relation lists or the user adds is made against a restriction, with a warning`, async () => {
+        // no stop on way 11: only the U-turn is a reason to drive it
+        const outAndBack = (nodeTags, wayMembers) => {
+            const definition = outAndBackAt(nodeTags)
+            delete definition.nodes[101]
+            delete definition.nodeTags[101]
+            definition.nodes[4] = at(3)
+            definition.ways[12] = { nodes: [3, 4], tags: ROAD }
+            definition.relations[1].members = [["node", 102, "platform"], ...wayMembers.map((id) => ["way", id, ""])]
+            return definition
+        }
+        for (const [restriction, to] of [["no_u_turn", 11], ["only_straight_on", 12]]) {
+            for (const [definition, added, turns] of [
+                [outAndBack({}, [10, 11, 11, 10]), [], true], // the relation lists it
+                [outAndBack({}, [10, 11]), [3], true], // the user adds it
+                [outAndBack({ highway: "mini_roundabout" }, [10, 11]), [3], true], // likewise, where the map has one
+                [outAndBack({ highway: "mini_roundabout" }, [10, 11]), [], false], // only the map has one
+            ]) {
+                definition.relations[2] = {
+                    tags: { type: "restriction", restriction },
+                    members: [["way", 11, "from"], ["node", 3, "via"], ["way", to, "to"]],
+                }
+                const { engine, query } = await load(definition, settings)
+                const input = calcInput(1, query)
+                const route = await engine.call("calc_route", { ...input, startWay: "10", stopWay: "10", turnNodes: [...input.turnNodes, ...added] })
+
+                assert.deepEqual(wayIds(route), turns ? ["10", "11", "11", "10"] : ["10"])
+                assert.equal(route.warnings.some((w) => w.code === "ways_not_used"), !turns)
+                const broken = route.warnings.filter((w) => w.code === "turn_restriction_broken")
+                assert.deepEqual(broken.map((w) => [w.extra, w.ways, w.at]), turns ? [[[2], ["11"], at(2)]] : [])
+            }
+        }
+    })
 }
 
 test("a mini-roundabout that the route drives through is not a place to turn around", async () => {
@@ -2223,16 +2257,17 @@ test("the turn-round points a member list says", () => {
 
 test("a piece that ends at a turn-round point can be turned on there", () => {
     const way = { id: "1", nodes: [1, 2, 3], turn_in_place_start: false, turn_in_place_end: false }
-    assert.deepEqual(withTurnNodes(way, new Set([3])), { ...way, turn_in_place_end: true })
-    assert.deepEqual(withTurnNodes(way, new Set([1, 3])), { ...way, turn_in_place_start: true, turn_in_place_end: true })
+    const chosen = (start, end) => ({ turn_chosen_start: start, turn_chosen_end: end })
+    assert.deepEqual(withTurnNodes(way, new Set([3])), { ...way, turn_in_place_end: true, ...chosen(false, true) })
+    assert.deepEqual(withTurnNodes(way, new Set([1, 3])), { ...way, turn_in_place_start: true, turn_in_place_end: true, ...chosen(true, true) })
     // not along it, and the piece itself is left as it is
     assert.equal(withTurnNodes(way, new Set([2])), way)
     assert.equal(withTurnNodes(way, new Set()), way)
     assert.equal(way.turn_in_place_end, false)
-    // a turning circle of the map stays one
+    // a turning circle of the map stays one, and can be chosen as well
     const circle = { ...way, turn_in_place_end: true }
-    assert.equal(withTurnNodes(circle, new Set([3])), circle)
-    assert.deepEqual(withTurnNodes(circle, new Set([1])), { ...circle, turn_in_place_start: true })
+    assert.deepEqual(withTurnNodes(circle, new Set([3])), { ...circle, ...chosen(false, true) })
+    assert.deepEqual(withTurnNodes(circle, new Set([1])), { ...circle, turn_in_place_start: true, ...chosen(true, false) })
 })
 
 // The same street with a turning circle, in London: traffic keeps to the left,

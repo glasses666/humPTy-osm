@@ -313,7 +313,8 @@ export const createEngine = ({ transport = fetchTransport, log = () => {}, route
     // user's changes made, and tagChanges, those changes (see tags.js), which
     // the route carries on to the osmChange (all as calcInput.js builds them).
     // The route breaks a turn restriction only to reach its end or a member
-    // stop, and then comes with a warning. Members of the relation
+    // stop, or to turn round at one of turnNodes, and then comes with a
+    // warning. Members of the relation
     // that were not loaded are kept as they are, where they are (see
     // relationBuilder.keepHiddenMembers). Returns the route, with members and warnings. The other
     // relations of the ways it splits (cutWays.cutForUpload) are not

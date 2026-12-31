@@ -21,6 +21,11 @@
 // there, as at a turning circle or loop, and does when that makes the better
 // route (see route.js). Node ids stay what they are when more map cuts the
 // ways into other pieces.
+//
+// A turn restriction can forbid turning round at one. Where only the map gives
+// the point, the search ranks a path that turns there lower, as it does for
+// any restriction. Where the point was chosen it does not: someone has said
+// that the route turns there. Either way the turn comes with a warning.
 
 // The roles of a way that the route drives on.
 export const WAY_ROLES = ["", "forward", "backward", "route"]
@@ -62,14 +67,21 @@ export const relationTurnNodes = (relation, ways, idMap) => {
 }
 
 // The piece as the search is to read it: one that ends at a turn-round point
-// can be turned on there. turnNodes: Set of node ids. A copy when that
-// changes the piece.
+// that was chosen can be turned on there, and turn_chosen_start or
+// turn_chosen_end says so, also where the map has a turn-round point as well.
+// turnNodes: Set of the chosen node ids. A copy when that changes the piece.
 export const withTurnNodes = (way, turnNodes) => {
     if (turnNodes.size === 0 || !way.nodes) return way
     const start = turnNodes.has(way.nodes[0])
     const end = turnNodes.has(way.nodes.at(-1))
-    if ((!start || way.turn_in_place_start) && (!end || way.turn_in_place_end)) return way
-    return { ...way, turn_in_place_start: way.turn_in_place_start || start, turn_in_place_end: way.turn_in_place_end || end }
+    if (!start && !end) return way
+    return {
+        ...way,
+        turn_in_place_start: way.turn_in_place_start || start,
+        turn_in_place_end: way.turn_in_place_end || end,
+        turn_chosen_start: start,
+        turn_chosen_end: end,
+    }
 }
 
 // The members as the search is to read them: a piece that ends at a
@@ -82,10 +94,14 @@ export const withMiniRoundabouts = (ways) => {
             return other && ((other.nodes[0] === node && other.oneway !== -1) || (other.nodes.at(-1) === node && other.oneway !== 1))
         })
 
-    const turnNodes = new Set()
-    for (const way of ways.values()) {
-        if (way.mini_roundabout_start && !leadsOn(way, way.nodes[0])) turnNodes.add(way.nodes[0])
-        if (way.mini_roundabout_end && !leadsOn(way, way.nodes.at(-1))) turnNodes.add(way.nodes.at(-1))
+    const result = new Map()
+    for (const [id, way] of ways) {
+        const start = way.mini_roundabout_start && !leadsOn(way, way.nodes[0])
+        const end = way.mini_roundabout_end && !leadsOn(way, way.nodes.at(-1))
+        result.set(
+            id,
+            start || end ? { ...way, turn_in_place_start: way.turn_in_place_start || start, turn_in_place_end: way.turn_in_place_end || end } : way,
+        )
     }
-    return new Map([...ways].map(([id, way]) => [id, withTurnNodes(way, turnNodes)]))
+    return result
 }

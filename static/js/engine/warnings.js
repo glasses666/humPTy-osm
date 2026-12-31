@@ -45,15 +45,16 @@ const warning = (severity, code, message, extra = []) => ({ severity, code, mess
 // What the turn restrictions have to do with the route.
 //
 // Broken: the route makes a turn that a restriction does not allow. The
-// search does that only to reach the end or a member stop (see route.js).
+// search does that only to reach the end or a member stop, or to turn round
+// where the relation or the user says so (see route.js).
 //
 // Avoided: a restriction is why a member way is not used. The route drives
 // the restriction's from way (and its via ways) as the restriction has them,
 // and the turn that is not allowed leads onto an unused member way: the to
 // way of a "no" restriction, or any other way at the via node of an "only"
 // restriction. Or the restriction does not allow turning round at the end of
-// an unused way, where the map or the user has a turn-round point. Whether the
-// route would take that way otherwise is not known; it is said as what the
+// an unused way, where only the map has a turn-round point. Whether the route
+// would take that way otherwise is not known; it is said as what the
 // restriction does, next to the warning about the way.
 //
 // ways: Map of id -> way, the members; unusedWayIds: the members not on the route.
@@ -91,7 +92,8 @@ const turnRestrictionWarnings = (route, ways, unusedWayIds, { restrictions = [],
         if (brokenWays.has(id)) continue
         if (kind === "no" && via.length === 0 && from[0] === to[0]) {
             const way = ways.get(from[0])
-            if (way && unused.has(way.id) && way.oneway === 0 && (from[1] ? way.turn_in_place_end : way.turn_in_place_start)) collect(avoidedWays, id, [way.id])
+            const fromMap = way && (from[1] ? way.turn_in_place_end && !way.turn_chosen_end : way.turn_in_place_start && !way.turn_chosen_start)
+            if (fromMap && unused.has(way.id) && way.oneway === 0) collect(avoidedWays, id, [way.id])
             continue
         }
         if (!drives([from, ...via])) continue
