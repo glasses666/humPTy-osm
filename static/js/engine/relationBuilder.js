@@ -7,7 +7,7 @@ import { cutForUpload, cutFurther, cutMemberIds, joinedNodes } from "./cutWays.j
 import { elementId, splitElementId } from "./elementId.js"
 import { ApiError, AssertionError } from "./errors.js"
 import { haversineDistance, latLngKey } from "./geo.js"
-import { KIND_ALL_PIECES, branchPieces, drivenPieces, listsWaysInOrder, mayListBothDirections, relationKind, relationLabel, relationTags, ringCrossing, updateMembers } from "./parentRelations.js"
+import { KIND_ALL_PIECES, branchPieces, drivenPieces, isDrivenWay, listsWaysInOrder, mayListBothDirections, relationKind, relationLabel, relationTags, ringCrossing, updateMembers } from "./parentRelations.js"
 import { bestOf, isStopRole, typedId } from "./stops.js"
 import { applyTagChanges } from "./tags.js"
 import { WAY_ROLES } from "./turnPoints.js"
@@ -303,7 +303,7 @@ const cutForOthers = (ignoreRelationId, cut, parents) => {
             if (relation["@id"] === ignoreRelationId || !(both || listsWaysInOrder(tags))) continue
 
             // the ways it drives, without its stops and platforms
-            const driven = relation.member.filter((m) => m["@type"] === "way" && WAY_ROLES.includes(m["@role"]))
+            const driven = relation.member.filter(isDrivenWay)
             const nodesOf = (member) => (member ? (parents.ways.get(member["@ref"])?.nd ?? []).map((nd) => Number(nd["@ref"])) : null)
             for (const [i, member] of driven.entries()) {
                 if (member["@ref"] !== wayId || driven.length === 1) continue

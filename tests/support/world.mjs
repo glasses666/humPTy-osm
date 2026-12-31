@@ -226,6 +226,12 @@ export const makeWorld = ({ nodes, nodeTags = {}, ways, relations }) => {
             const elements = [...[...nodeIds].map(jsonOf.nodes), ...wayIds.map(jsonOf.ways), relationJson(full[1])]
             return { status: 200, text: JSON.stringify({ elements }) }
         }
+        // the relations of a way that is split, for Postpass
+        const relationsOfWay = path.match(/^\/0\.6\/way\/(\d+)\/relations$/)
+        if (relationsOfWay) {
+            const parentIds = Object.keys(relations).filter((id) => relations[id].members.some(([type, ref]) => type === "way" && ref === Number(relationsOfWay[1])))
+            return { status: 200, text: buildXml({ osm: { "@version": "0.6", relation: parentIds.map(relationXml) } }) }
+        }
         if (path === "/0.6/relations") return { status: 200, text: buildXml({ osm: { "@version": "0.6", relation: [relationXml(parsed.searchParams.get("relations"))] } }) }
         if (path === "/0.6/ways") {
             const ids = parsed.searchParams.get("ways").split(",")

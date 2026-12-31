@@ -53,6 +53,7 @@
 // fix it on OpenStreetMap. One that is valid but not in a supported shape is
 // unsupported: the user handles it in another editor.
 import { AssertionError } from "./errors.js"
+import { WAY_ROLES } from "./turnPoints.js"
 
 const ALL_PIECES_TYPES = new Set(["route", "multipolygon", "boundary", "street", "associatedStreet", "bridge", "tunnel"])
 
@@ -82,6 +83,12 @@ export const listsWaysInOrder = (tags) => tags.type === "route" && tags["public_
 // one-way for people on foot, and the role forward would say that it is.
 const ROAD_TRANSPORT = new Set(["bus", "trolleybus", "coach", "minibus", "share_taxi", "tram"])
 export const mayListBothDirections = (tags) => tags.type === "route" && !listsWaysInOrder(tags) && ROAD_TRANSPORT.has(tags.route)
+
+// A member (an XML element) that is a way the route drives, not a stop or a
+// platform. The nearest of these before and after a roundabout say where the
+// route goes onto it and off it: relationBuilder.cutForOthers looks at them, and
+// postpass.js downloads them.
+export const isDrivenWay = (member) => member["@type"] === "way" && WAY_ROLES.includes(member["@role"])
 
 // The node where a neighbouring member way meets the ring: one of its ends,
 // or else any node of it. null when there is none, or more than one.
