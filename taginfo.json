@@ -219,7 +219,7 @@
       "key": "highway",
       "value": "motorway",
       "object_types": ["way"],
-      "description": "Bus and trolleybus routes can use these"
+      "description": "Bus and trolleybus routes can use these. One-way unless tagged otherwise"
     },
     {
       "key": "highway",
@@ -385,6 +385,48 @@
       "key": "oneway:psv",
       "object_types": ["way"],
       "description": "Which way buses can go"
+    },
+    {
+      "key": "oneway:trolleybus",
+      "value": "no",
+      "object_types": ["way"],
+      "description": "Trolleybuses can go both ways"
+    },
+    {
+      "key": "busway",
+      "value": "opposite_lane",
+      "object_types": ["way"],
+      "description": "Buses can go both ways, unless oneway:bus or oneway:psv is tagged"
+    },
+    {
+      "key": "busway",
+      "value": "opposite_track",
+      "object_types": ["way"],
+      "description": "Buses can go both ways, unless oneway:bus or oneway:psv is tagged"
+    },
+    {
+      "key": "busway:left",
+      "value": "opposite_lane",
+      "object_types": ["way"],
+      "description": "Buses can go both ways, unless oneway:bus or oneway:psv is tagged"
+    },
+    {
+      "key": "busway:left",
+      "value": "opposite_track",
+      "object_types": ["way"],
+      "description": "Buses can go both ways, unless oneway:bus or oneway:psv is tagged"
+    },
+    {
+      "key": "busway:right",
+      "value": "opposite_lane",
+      "object_types": ["way"],
+      "description": "Buses can go both ways, unless oneway:bus or oneway:psv is tagged"
+    },
+    {
+      "key": "busway:right",
+      "value": "opposite_track",
+      "object_types": ["way"],
+      "description": "Buses can go both ways, unless oneway:bus or oneway:psv is tagged"
     },
     {
       "key": "oneway:tram",

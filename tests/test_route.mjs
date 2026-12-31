@@ -399,6 +399,30 @@ test("contraflow bus lanes and trolleybus exceptions allow both directions", asy
     }
 })
 
+test("a contraflow bus lane tagged on one side of the street allows both directions", async () => {
+    for (const key of ["busway:left", "busway:right"]) {
+        for (const value of ["opposite_lane", "opposite_track"]) {
+            const lane = { [key]: value }
+            for (const oneway of ["yes", "-1"]) assert.equal(onewayOf({ oneway, ...lane }), 0, JSON.stringify({ oneway, ...lane }))
+            // a lane with the traffic on the other side does not take it away
+            assert.equal(onewayOf({ oneway: "yes", busway: "lane", ...lane }), 0)
+            assert.equal(onewayOf({ oneway: "yes", ...lane }, "tram"), 1)
+            // an explicit direction for buses or public service vehicles wins
+            assert.equal(onewayOf({ oneway: "yes", "oneway:bus": "yes", ...lane }), 1)
+            assert.equal(onewayOf({ oneway: "yes", "oneway:psv": "-1", ...lane }), -1)
+        }
+        // a lane with the traffic
+        for (const value of ["lane", "track", "no"]) assert.equal(onewayOf({ oneway: "yes", [key]: value }), 1, `${key}=${value}`)
+
+        // way 11 is drawn against the route
+        const definition = street()
+        definition.ways[11] = { nodes: [4, 3], tags: { ...ROAD, oneway: "yes", [key]: "opposite_lane" } }
+        const { engine, query } = await load(definition)
+        assert.equal(query.ways["11"].oneway, 0)
+        assert.deepEqual(wayIds(await engine.call("calc_route", calcInput(1, query))), ["10", "11", "12"])
+    }
+})
+
 test("which way a tram may go along its track", () => {
     const TRAM = { railway: "tram" }
     const cases = [

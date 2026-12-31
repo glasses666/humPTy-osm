@@ -188,8 +188,9 @@ export const isRoutableMember = (tags, routeType) => {
 // Which way a route's vehicles may go along a way: 1 in the direction it is
 // drawn, -1 against it, 0 both ways (https://github.com/watmildon/humPTy-osm/issues/17).
 // Buses (and trolleybuses): oneway:bus, then oneway:psv, then oneway.
-// A contraflow bus lane (busway=opposite_lane or opposite_track) lets buses
-// and trolleybuses go both ways unless oneway:bus or oneway:psv says otherwise.
+// A contraflow bus lane (busway, busway:left or busway:right = opposite_lane or
+// opposite_track) lets buses and trolleybuses go both ways unless oneway:bus or
+// oneway:psv says otherwise.
 // oneway:trolleybus=no lets trolleybus routes go both ways.
 // Trams: oneway:tram, then oneway, then railway:preferred_direction (forward,
 // backward or both). The wiki calls that a preferred direction, not a strict
@@ -201,13 +202,15 @@ export const isRoutableMember = (tags, routeType) => {
 const ONEWAY_KEYS = { bus: ["oneway:bus", "oneway:psv", "oneway"], tram: ["oneway:tram", "oneway"] }
 const ONEWAY_VALUES = { yes: 1, "-1": -1 }
 const PREFERRED_DIRECTIONS = { forward: 1, backward: -1 }
+const BUSWAY_KEYS = ["busway", "busway:left", "busway:right"]
+const CONTRAFLOW_BUSWAYS = new Set(["opposite_lane", "opposite_track"])
 export const onewayOf = (tags, routeType = "bus", trolleybus = false) => {
     const keys = ONEWAY_KEYS[routeType]
     if (!keys) throw new Error(`Unsupported route type '${routeType}'`)
     if (routeType === "bus") {
         if (trolleybus && tags["oneway:trolleybus"] === "no") return 0
         const explicit = "oneway:bus" in tags || "oneway:psv" in tags
-        if (!explicit && (tags.busway === "opposite_lane" || tags.busway === "opposite_track")) return 0
+        if (!explicit && BUSWAY_KEYS.some((key) => CONTRAFLOW_BUSWAYS.has(tags[key]))) return 0
     }
     for (const key of keys) if (key in tags) return ONEWAY_VALUES[tags[key]] ?? 0
     if (routeType === "tram" && "railway:preferred_direction" in tags) return PREFERRED_DIRECTIONS[tags["railway:preferred_direction"]] ?? 0
