@@ -376,9 +376,10 @@ test("a calculation without tag changes, as by a script, uploads the tags as the
 
 // A street with the stops Alpha, Beta, Gamma and Delta, all but Delta on the
 // route. (https://github.com/watmildon/humPTy-osm/issues/92)
+// change: makes other changes to the map before it is loaded
 const NAMES = { 101: "Alpha", 102: "Beta", 103: "Gamma", 104: "Delta" }
 const END_TAGS = { ...ROUTE_TAGS, from: "Alpha", to: "Gamma", name: "Bus 1: Alpha => Gamma" }
-const loadEnds = async ({ tags = END_TAGS, names = {}, stops = [101, 102, 103], ways = [10, 11, 12] } = {}) => {
+const loadEnds = async ({ tags = END_TAGS, names = {}, stops = [101, 102, 103], ways = [10, 11, 12], change = () => {} } = {}) => {
     const place = (east, north = 0) => [47.605 + north, -122.335 + east * 0.0012]
     const definition = {
         nodes: { 1: place(0), 2: place(1), 3: place(2), 4: place(3), 5: place(4), 101: place(0.5, -0.0001), 102: place(1.5, -0.0001), 103: place(2.5, -0.0001), 104: place(3.5, -0.0001) },
@@ -386,6 +387,7 @@ const loadEnds = async ({ tags = END_TAGS, names = {}, stops = [101, 102, 103], 
         ways: { 10: { nodes: [1, 2], tags: ROAD }, 11: { nodes: [2, 3], tags: ROAD }, 12: { nodes: [3, 4], tags: ROAD }, 13: { nodes: [4, 5], tags: ROAD } },
         relations: { 1: { tags, members: [...stops.map((id) => ["node", id, "platform"]), ...ways.map((id) => ["way", id, ""])] } },
     }
+    change(definition)
     const engine = createEngine({ transport: makeWorld(definition).transport })
     const session = createSession()
     session.open(1)
@@ -455,6 +457,36 @@ test("a stop changed in the middle, or stops listed out of order, leave the ends
 
     // the editor puts these in order, which is not the user's doing
     for (const stops of [[102, 101, 103], [101, 103, 102], [103, 102, 101]]) assert.equal(await (await loadEnds({ stops })).warned(), undefined, String(stops))
+})
+
+test("the stop position and the platform of one stop are the same end", async () => {
+    // Alpha and Gamma have a stop position on the street that the relation
+    // does not list: the editor adds it, before the platform. The tags name no
+    // stop, so that only the stops say whether an end has moved
+    const position = (name) => ({ public_transport: "stop_position", bus: "yes", name })
+    const tags = { ...ROUTE_TAGS, from: "Downtown", to: "Harbour", name: "Bus 1: Downtown => Harbour" }
+    const route = await loadEnds({ tags, change: ({ nodeTags }) => Object.assign(nodeTags, { 1: position("Alpha"), 4: position("Gamma") }) })
+    const { members } = await route.calculate()
+    assert.deepEqual(
+        members.filter((m) => m.type === "node").map((m) => String(m.id)),
+        ["1", "101", "102", "4", "103"],
+    )
+    assert.equal(await route.warned(), undefined)
+})
+
+test("a last stop that is not loaded is not where the route ends", async () => {
+    // a platform mapped as a relation that cannot be shown (it has no nodes)
+    const change = (definition) => {
+        definition.relations[1].members.splice(3, 0, ["relation", 77, "platform"])
+        definition.relations[77] = { tags: { type: "multipolygon", public_transport: "platform" }, members: [] }
+    }
+    const route = await loadEnds({ change })
+    assert.ok(codes(await route.calculate()).includes("members_not_loaded"))
+    assert.equal(await route.warned(), undefined)
+
+    // it stays last in the list, and does not hide that the end has moved
+    endAtBeta(route)
+    assert.deepEqual((await route.warned()).extra, ["to", "name"])
 })
 
 test("tags that still say where the route ends get no warning", async () => {

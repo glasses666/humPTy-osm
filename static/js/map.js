@@ -4,7 +4,7 @@
 // data from the engine; MapLibre wants [lon, lat].
 import * as maplibregl from "../maplibre/maplibre-gl.mjs"
 import { initialMapView, readMapHash } from "./core/mapHash.js"
-import { routeStyle } from "./core/routeStyle.js"
+import { ATTRIBUTION, routeStyle } from "./core/routeStyle.js"
 import { KEY_PREFIX } from "./core/storageKeys.js"
 import { escapeHtml } from "./core/text.js"
 import { showMessage } from "./messageBox.js"
@@ -29,8 +29,6 @@ const DEFAULT_VIEW = [47.3, -120.5, 7]
 const [defaultLat, defaultLng, defaultZoom] = initialMapView(window.location.hash, localStorage.getItem(VIEW_STORAGE_KEY), DEFAULT_VIEW)
 
 // --- base layers ---
-
-const osmAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 
 // The backgrounds to choose from: raster tiles, a vector style whose
 // style.json is fetched when it is first chosen, or one built here (build). The keys are what is saved
@@ -62,7 +60,7 @@ const baseLayers = {
         attribution: {
             openmaptiles:
                 'Tiles by <a href="https://tiles.openstreetmap.us/">OSM US</a> <a href="https://openmaptiles.org/">&copy; OpenMapTiles</a> ' +
-                osmAttribution,
+                ATTRIBUTION,
         },
     },
 }
@@ -98,7 +96,7 @@ export const addOverlayLayer = (layer) => {
 
 const rasterStyle = (url) => ({
     version: 8,
-    sources: { tiles: { type: "raster", tiles: [url], tileSize: 256, maxzoom: MAX_TILE_ZOOM, attribution: osmAttribution } },
+    sources: { tiles: { type: "raster", tiles: [url], tileSize: 256, maxzoom: MAX_TILE_ZOOM, attribution: ATTRIBUTION } },
     layers: [{ id: "tiles", type: "raster", source: "tiles" }],
 })
 
@@ -312,6 +310,16 @@ export const fitToBounds = (bounds) => {
     )
     if (camera) map.jumpTo({ center: camera.center, zoom: Math.floor(camera.zoom) })
 }
+
+// The part of the map that is shown: { minlat, minlon, maxlat, maxlon }. The
+// map repeats sideways, so the longitudes can be beyond 180 degrees.
+export const viewBounds = () => {
+    const view = map.getBounds()
+    return { minlat: view.getSouth(), minlon: view.getWest(), maxlat: view.getNorth(), maxlon: view.getEast() }
+}
+
+// Calls the listener each time the map has come to rest somewhere else.
+export const onViewMoved = (listener) => map.on("moveend", listener)
 
 // --- popups ---
 

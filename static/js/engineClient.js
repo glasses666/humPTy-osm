@@ -1,16 +1,6 @@
 // Calls into the engine (static/js/engine), which runs in a worker (worker.js).
 import { describeEngineError, describeEngineErrorHtml, escapeHtml } from "./core/text.js"
-
-// An error of the engine: { status, detail, code, element } (see describeError in engine.js).
-class ApiError extends Error {
-    constructor(status, detail, code = null, element = null) {
-        super(detail)
-        this.status = status
-        this.detail = detail
-        this.code = code
-        this.element = element
-    }
-}
+import { ApiError } from "./engine/errors.js"
 
 const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" })
 const pending = new Map()
@@ -30,6 +20,7 @@ worker.onmessage = (e) => {
     const { resolve, reject } = pending.get(message.id)
     pending.delete(message.id)
 
+    // envelope.error: { status, detail, code, element } (see describeError in engine.js)
     const envelope = message.envelope
     if (envelope.ok) resolve(envelope.result)
     else reject(new ApiError(envelope.error.status, envelope.error.detail, envelope.error.code, envelope.error.element))

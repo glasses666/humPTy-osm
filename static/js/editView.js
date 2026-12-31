@@ -14,7 +14,6 @@ import {
     SEVERITY_UNCHANGED,
     WARNING_DOUBLED_BACK,
     WARNING_END_TAGS_UNCHANGED,
-    WARNING_WAYS_DRIVEN_LESS,
     WARNING_MEMBERS_NOT_LOADED,
     WARNING_RELATION_CHECK_ROUNDABOUT,
     WARNING_RELATION_INVALID,
@@ -26,6 +25,7 @@ import {
     WARNING_TURN_RESTRICTION_BROKEN,
     WARNING_WAYS_AFTER_END,
     WARNING_WAYS_BEFORE_START,
+    WARNING_WAYS_DRIVEN_LESS,
     WARNING_WAYS_NOT_USED,
 } from "./engine/codes.js"
 import { bestOf, typedId } from "./engine/stops.js"
@@ -59,8 +59,7 @@ const editFinishReason = document.getElementById("edit-finish-reason")
 const setFinishButtons = ({ canFinish, canExport, reason = "" }) => {
     editSubmitBtn.disabled = !canFinish
     editExportBtn.disabled = !canExport
-    const message = canExport && reason ? `${reason} You can download an .osc file to continue in another editor.` : reason
-    if (editFinishReason.textContent !== message) editFinishReason.textContent = message
+    if (editFinishReason.textContent !== reason) editFinishReason.textContent = reason
 }
 
 // --- unsaved changes ---
@@ -190,12 +189,7 @@ const processRouteWarnings = (data) => {
                 `${SHOW_ME}<button class="btn secondary btn-outline-danger">${warning.extra.length === 1 ? "Deselect" : "Deselect all"}</button>`,
             )
 
-            child.querySelector("button.primary").onclick = () => {
-                // show me
-                const wayId = warning.extra[0]
-                const way = session.ways[wayId]
-                showOnMap(way.midpoint, 19)
-            }
+            child.querySelector("button.primary").onclick = () => showWay(warning.extra[0], 19)
 
             child.querySelector("button.secondary").onclick = () => {
                 // deselect all
@@ -298,6 +292,7 @@ const processRouteWarnings = (data) => {
             reason = "There are no changes to finish."
         } else if (highestSeverityLevel >= SEVERITY_HIGH) {
             reason = "Resolve the route errors before finishing."
+            if (canExport) reason += " You can download an .osc file to continue in another editor."
         } else {
             reason = "Wait for the checks on split ways to finish."
         }
@@ -382,7 +377,6 @@ session.on("route", ({ route, error, pending }) => {
             warnings: [
                 {
                     severity: SEVERITY_HIGH,
-                    code: "calculation_cancelled",
                     message: "Route calculation was cancelled. Change the route, or undo the last change, to calculate it again.",
                     extra: [],
                 },
@@ -391,13 +385,18 @@ session.on("route", ({ route, error, pending }) => {
     } else if (error) {
         console.error(error)
         processRouteWarnings({
-            warnings: [{ severity: SEVERITY_HIGH, code: "calculation_failed", message: `Route calculation failed: ${describeError(error)}`, extra: [] }],
+            warnings: [{ severity: SEVERITY_HIGH, message: `Route calculation failed: ${describeError(error)}`, extra: [] }],
         })
     } else if (route) processRouteWarnings(route)
     else {
         // without a route coming, there is nothing to sum up
         if (currentView() === "submit") switchView("edit")
-        showNoRoute("Calculate a route before finishing.")
+        if (session.relationId === null) {
+            // the relation was closed: nothing about it is left for the next one
+            editWarnings.innerHTML = ""
+            editFinish.classList.remove("mt-2")
+            setFinishButtons({ canFinish: false, canExport: false })
+        } else showNoRoute("Calculate a route before finishing.")
     }
 })
 

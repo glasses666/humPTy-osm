@@ -1,11 +1,10 @@
 // The load view's search: the routes in the part of the map that is shown, to
 // open one without knowing its relation id.
-import { call, describeError } from "./engineClient.js"
+import { call, describeErrorHtml } from "./engineClient.js"
 import { describeFound, filterGroups, groupRoutes, routeTitle } from "./core/routeList.js"
-import { escapeHtml } from "./core/text.js"
 import { ROUTES_IN_BOX_MAX_SIDE } from "./engine/config.js"
 import { loadRelation } from "./loadView.js"
-import { map } from "./map.js"
+import { onViewMoved, viewBounds } from "./map.js"
 import { showMessage } from "./messageBox.js"
 
 const findBtn = document.querySelector("#find-routes .btn-find-routes")
@@ -23,9 +22,8 @@ let searching = false
 let searchNumber = 0
 
 // The part of the map that is shown, or null when it is more than is searched.
-const viewBounds = () => {
-    const view = map.getBounds()
-    const bounds = { minlat: view.getSouth(), minlon: view.getWest(), maxlat: view.getNorth(), maxlon: view.getEast() }
+const searchBounds = () => {
+    const bounds = viewBounds()
     if (bounds.maxlat - bounds.minlat > ROUTES_IN_BOX_MAX_SIDE || bounds.maxlon - bounds.minlon > ROUTES_IN_BOX_MAX_SIDE) return null
 
     // the map repeats sideways: bring the longitudes back to the first copy
@@ -36,7 +34,7 @@ const viewBounds = () => {
 }
 
 const updateButton = () => {
-    const tooFar = viewBounds() === null
+    const tooFar = searchBounds() === null
     findBtn.disabled = searching || tooFar
     findBtn.innerText = searching ? "Searching…" : tooFar ? "Zoom in to find routes" : FIND_LABEL
 }
@@ -107,7 +105,7 @@ const render = () => {
 }
 
 findBtn.onclick = () => {
-    const bounds = viewBounds()
+    const bounds = searchBounds()
     if (bounds === null) return
 
     const number = ++searchNumber
@@ -124,7 +122,7 @@ findBtn.onclick = () => {
         })
         .catch((error) => {
             console.error(error)
-            if (number === searchNumber) showMessage("danger", "Finding routes failed", escapeHtml(describeError(error)))
+            if (number === searchNumber) showMessage("danger", "Finding routes failed", describeErrorHtml(error))
         })
         .finally(() => {
             if (number !== searchNumber) return
@@ -135,5 +133,5 @@ findBtn.onclick = () => {
 
 filterInput.addEventListener("input", render)
 
-map.on("moveend", updateButton)
+onViewMoved(updateButton)
 updateButton()

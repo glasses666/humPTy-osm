@@ -95,6 +95,11 @@ test("a stop position with the letters of two platforms goes with both", () => {
     assertPairs([platform(1, name, "A", null, 0, 0), platform(2, name, "B", null, 12, 0), position(3, name, "A;B", 6, 3)], ["1+3", "2+3"])
 })
 
+test("a letter is the same in upper and lower case", () => {
+    // nearer to the platform, a stop position of another letter
+    assertPairs([platform(1, "Kings Road", "a", "123", 0, 0), position(2, "Kings Road", "B", 0, 4), position(3, "Kings Road", "A", 0, 7)], ["-+2", "1+3"])
+})
+
 test("a stop position without a letter still goes with the platform that has one", () => {
     assertPairs([platform(1, "Kings Road", "K", "123", 0, 0), position(2, "Kings Road", null, 0, 5)], ["1+2"])
 })

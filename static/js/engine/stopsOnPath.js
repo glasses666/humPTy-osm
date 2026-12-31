@@ -92,7 +92,7 @@ const AT_CORNER = 3 // meters
 // Not where the side depends on which part of the route is asked: at a corner,
 // a stop can be on the right of the road the route comes along and on the left
 // of the one it turns into. A part that has the stop more ahead of it (or
-// behind it) than beside it does not say.
+// behind it) than beside it does not say, and where no part says, it is not clear.
 // latLngs: the route's points in the order it drives them.
 export const isClearlyOnFarSide = (latLng, latLngs) => {
     const point = radiansPair(latLng)
@@ -104,9 +104,10 @@ export const isClearlyOnFarSide = (latLng, latLngs) => {
 
     const closest = Math.min(...segments.map(({ distance }) => distance))
     const kerbIsRight = !isLeftHandTraffic(latLng)
-    return segments.every(({ start, end, distance, past }) => {
-        // less than 45 degrees off the line of the segment, seen from its end
-        if (distance > closest + AT_CORNER || past > distance * Math.SQRT1_2) return true
+    // at least 45 degrees off the line of the segment, seen from its end
+    const saying = segments.filter(({ distance, past }) => distance <= closest + AT_CORNER && past <= distance * Math.SQRT1_2)
+    if (saying.length === 0) return false
+    return saying.every(({ start, end }) => {
         const right = isRightHandSide(start, end, point)
         return right !== null && right !== kerbIsRight
     })

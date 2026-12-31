@@ -69,7 +69,8 @@ const processRouteStops = (data) => {
     const stopKind = stopKindOf(session.tags)
 
     const keys = placeKeys(data.busStops)
-    const signature = `${stopKind}|${keys.join("|")}`
+    // the names too: a stop can be renamed on OpenStreetMap, and refreshed
+    const signature = `${stopKind}|${keys.join("|")}|${data.busStops.map(stopNameHtml).join("|")}`
     if (signature === shownSignature) return
 
     // a stop that was not in the list before is marked

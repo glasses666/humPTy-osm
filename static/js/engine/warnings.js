@@ -234,6 +234,9 @@ const misplacedEnds = (route, ways, unusedWayIds, endWayId) => {
 // Times are passes: pieces of one way driven one after the other are one, and
 // the same piece again directly after itself (the route turning round) starts
 // another. So a way driven in two parts at different times counts twice.
+// A way is also driven at least as often as any one of its pieces: one that is
+// a street with a loop at its end is driven along the street, round the loop
+// and back along the street in a row, and is listed twice, out and back.
 const waysDrivenLess = (route, relationMembers) => {
     const listed = new Map()
     for (const member of relationMembers) {
@@ -242,19 +245,20 @@ const waysDrivenLess = (route, relationMembers) => {
         listed.set(id, (listed.get(id) ?? 0) + 1)
     }
 
-    const driven = new Map() // OSM way id -> { passes, piece }
+    const driven = new Map() // OSM way id -> { passes, piece, times: Map of piece -> times driven }
     let previous = null
     for (const { way } of route.ways) {
         const id = baseWayId(way.id)
+        const entry = driven.get(id) ?? { passes: 0, piece: way.id, times: new Map() }
+        driven.set(id, entry)
+        entry.times.set(way.id, (entry.times.get(way.id) ?? 0) + 1)
         const before = previous
         previous = way.id
         if (before !== null && baseWayId(before) === id && before !== way.id) continue
-        const entry = driven.get(id)
-        if (entry) entry.passes++
-        else driven.set(id, { passes: 1, piece: way.id })
+        entry.passes++
     }
 
-    return [...driven].filter(([id, { passes }]) => passes < (listed.get(id) ?? 0)).map(([, { piece }]) => piece)
+    return [...driven].filter(([id, { passes, times }]) => Math.max(passes, ...times.values()) < (listed.get(id) ?? 0)).map(([, { piece }]) => piece)
 }
 
 // A platform this close to a road is beside it, and on one side of it. Farther

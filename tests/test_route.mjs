@@ -894,6 +894,51 @@ test("a way the route drives as often as the relation lists it is not reported",
     assert.equal(fewerPasses(route), undefined, messages(route).join())
 })
 
+test("a street with a loop at its end, mapped as one way and driven out and back, is not reported", async () => {
+    // way 20 is the street 2 - 3 and the loop 3 - 4 - 5 - 3
+    const { engine, query } = await load({
+        nodes: { 1: at(0), 2: at(1), 3: at(2), 4: at(3, 0.5), 5: at(3, -0.5), 101: at(0.5, -0.1), 102: at(3.1, 0), 103: at(0.5, 0.1) },
+        nodeTags: { 101: PLATFORM("Out"), 102: PLATFORM("Loop"), 103: PLATFORM("Back") },
+        ways: { 10: { nodes: [1, 2], tags: ROAD }, 20: { nodes: [2, 3, 4, 5, 3], tags: ROAD } },
+        relations: {
+            1: {
+                tags: ROUTE_TAGS,
+                members: [["node", 101, "platform"], ["node", 102, "platform"], ["node", 103, "platform"], ...[10, 20, 20, 10].map((id) => ["way", id, ""])],
+            },
+        },
+    })
+    const route = await engine.call("calc_route", calcInput(1, query))
+
+    // the street, the loop and the street again
+    const pieces = wayIds(route)
+    assert.deepEqual([pieces.length, pieces[0], pieces.at(-1)], [5, "10", "10"], pieces.join())
+    assert.ok(pieces.slice(1, 4).every((id) => id.startsWith("20_")), pieces.join())
+    assert.equal(pieces[1], pieces[3])
+    assert.equal(fewerPasses(route), undefined, messages(route).join())
+})
+
+test("a lost lap is reported also when a side street cuts one of its ways in two", async () => {
+    const definition = lapTwice([10, 11, 12, 13, 11, 14, 14, 11, 12, 13, 11, 10])
+    definition.nodes[7] = at(3.5, 1.5)
+    definition.ways[15] = { nodes: [6, 7], tags: ROAD }
+    const { engine, query } = await load(definition)
+    assert.equal(Object.keys(query.ways).filter((id) => id.startsWith("13_")).length, 2)
+    const route = await engine.call("calc_route", calcInput(1, query))
+
+    assert.ok(fewerPasses(route), messages(route).join())
+    assert.deepEqual(fewerPasses(route).extra.map((id) => id.split("_")[0]).sort(), ["11", "12", "13"])
+})
+
+test("a way listed as a platform too is not counted as listed for another pass", async () => {
+    const definition = lapTwice([10, 11, 12, 13, 11, 14, 14, 10])
+    definition.relations[1].members.push(["way", 12, "platform"])
+    const { engine, query } = await load(definition)
+    const route = await engine.call("calc_route", calcInput(1, query))
+
+    assert.equal(wayIds(route).filter((id) => id === "12").length, 1)
+    assert.equal(fewerPasses(route), undefined, messages(route).join())
+})
+
 // https://github.com/watmildon/humPTy-osm/issues/76
 // The route comes in from the east, passes node 3 westbound, goes round a block
 // and ends back at node 3, eastbound. The terminus is there: its stop position
@@ -2438,6 +2483,31 @@ test("on a one-way street, a stop on the left is the wrong one only when its nam
     assert.equal(farSide(await withStops(bothSides({ road }), { 104: true })), undefined, "the one on the right is on the route")
 })
 
+test("where traffic keeps to the left, the other side of the road is the right", async () => {
+    // the same street in London, with the stop in the middle south of it (on
+    // the right) or north of it
+    const definition = bothSides()
+    definition.nodes = Object.fromEntries(Object.entries(definition.nodes).map(([id, [lat, lon]]) => [id, [lat - LAT + 51.5, lon - LON - 0.12]]))
+
+    assert.deepEqual(farSide(await withStops(definition)).extra, ["node/102"])
+    const route = await withStops(definition, { 102: false, 104: true })
+    assert.ok(memberList(route).includes("node/104:platform"), memberList(route).join())
+    assert.equal(farSide(route), undefined)
+})
+
+test("a tram stop on the other side of the track is fine, though the track is not one-way", async () => {
+    const definition = bothSides({ road: { railway: "tram" }, tags: { ...ROUTE_TAGS, route: "tram" }, name: "Elsewhere" })
+    definition.nodeTags[104] = { public_transport: "platform", tram: "yes", name: "Elsewhere" }
+    const route = await withStops(definition, { 102: false, 104: true })
+    assert.deepEqual(wayIds(route), ["10", "11", "12"])
+    assert.ok(route.ways.every(({ way }) => way.oneway === 0))
+    assert.ok(memberList(route).includes("node/104:platform"), memberList(route).join())
+    assert.equal(farSide(route), undefined)
+
+    // for a bus on a two-way street it is not
+    assert.deepEqual(farSide(await withStops(bothSides({ name: "Elsewhere" }), { 102: false, 104: true })).extra, ["node/104"])
+})
+
 test("a stop on the other side that the route passes again on the way back is fine", async () => {
     // out to node 6, where it turns round, and back to node 4
     const definition = bothSides()
@@ -2473,6 +2543,41 @@ test("a stop at a corner, on the right of the road the route comes along, is fin
     // on past the corner, on the left of the road it turned into, it is not
     definition.nodes[102] = metres(-20, -50)
     assert.deepEqual(farSide(await withStops(definition)).extra, ["node/102"])
+})
+
+test("a stop at a corner is fine by its platform alone, without a stop position on the route", async () => {
+    // the corner above, where no stop position says that the stop is served
+    const definition = {
+        nodes: { 1: metres(-150, 0), 3: metres(0, 0), 7: metres(-75, -130), 101: metres(-100, -5), 102: metres(2, -6.5), 103: metres(-65, -100) },
+        nodeTags: { 101: PLATFORM("First"), 102: PLATFORM("Corner"), 103: PLATFORM("Last") },
+        ways: { 10: { nodes: [1, 3], tags: ROAD }, 11: { nodes: [3, 7], tags: ROAD } },
+        relations: {
+            1: {
+                tags: ROUTE_TAGS,
+                members: [["node", 101, "platform"], ["node", 102, "platform"], ["node", 103, "platform"], ["way", 10, ""], ["way", 11, ""]],
+            },
+        },
+    }
+    assert.equal(farSide(await withStops(definition)), undefined)
+})
+
+test("a stop ahead of the tip of a sharp turn is on neither side of the road", async () => {
+    // the route turns back to the right at node 3, and the stop is a few metres
+    // on from there, ahead of the one road and behind the other
+    const definition = {
+        nodes: { 1: metres(-150, 0), 3: metres(0, 0), 7: metres(-145, -20), 101: metres(-100, -5), 102: metres(6, 2), 103: metres(-130, -14) },
+        nodeTags: { 101: PLATFORM("First"), 102: PLATFORM("Tip"), 103: PLATFORM("Last") },
+        ways: { 10: { nodes: [1, 3], tags: ROAD }, 11: { nodes: [3, 7], tags: ROAD } },
+        relations: {
+            1: {
+                tags: ROUTE_TAGS,
+                members: [["node", 101, "platform"], ["node", 102, "platform"], ["node", 103, "platform"], ["way", 10, ""], ["way", 11, ""]],
+            },
+        },
+    }
+    const route = await withStops(definition)
+    assert.deepEqual(wayIds(route), ["10", "11"])
+    assert.equal(farSide(route), undefined)
 })
 
 test("the first and the last stop may be on the other side of the road", async () => {
