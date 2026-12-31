@@ -27,6 +27,10 @@ export const WARNING_ROUNDTRIP_VALUE = "roundtrip_value"
 // The user took off tags that a route should have (see tags.js). Low. Not
 // given for a relation that never had them. extra: their keys.
 export const WARNING_TAGS_REMOVED = "tags_removed"
+// The route starts or ends at another stop than the relation did, and the tags
+// that describe its ends were not changed with it. Low: they may still fit
+// (https://github.com/watmildon/humPTy-osm/issues/92). extra: their keys.
+export const WARNING_END_TAGS_UNCHANGED = "end_tags_unchanged"
 export const WARNING_UNCHANGED = "unchanged"
 // The relation has members that this editor did not load, as a stop or as a
 // way to drive on, and so cannot show or change: they are kept as they are,

@@ -186,6 +186,15 @@ toggleBtn.onclick = () => {
     render()
 }
 
+// Opens the editor at a tag of the relation, with its value ready to change.
+export const editTag = (key) => {
+    editing = true
+    render()
+    const row = shownRows.get(key)?.row
+    row?.scrollIntoView({ block: "nearest" })
+    row?.querySelector("input").focus()
+}
+
 const close = () => {
     editing = false
     addKey.value = ""

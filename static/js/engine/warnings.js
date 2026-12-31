@@ -6,6 +6,7 @@ import {
     SEVERITY_UNCHANGED,
     WARNING_DOUBLED_BACK,
     WARNING_END_NOT_REACHED,
+    WARNING_END_TAGS_UNCHANGED,
     WARNING_MEMBERS_NOT_LOADED,
     WARNING_NOT_ROUNDTRIP,
     WARNING_RELATION_CHECK_ROUNDABOUT,
@@ -27,11 +28,12 @@ import {
 } from "./codes.js"
 import { baseWayId } from "./elementId.js"
 import { latLngKey } from "./geo.js"
+import { normalizeName } from "./names.js"
 import { relationLabel } from "./parentRelations.js"
 import { endsWhereItStarts, isRoundtrip } from "./relationBuilder.js"
-import { bestOf, typedId } from "./stops.js"
+import { bestOf, isStopRole, typedId } from "./stops.js"
 import { sortStopsOnPath } from "./stopsOnPath.js"
-import { DESCRIPTIVE_KEYS } from "./tags.js"
+import { DESCRIPTIVE_KEYS, tagValue } from "./tags.js"
 import { WAY_ROLES } from "./turnPoints.js"
 
 const FAR_AWAY_THRESHOLD = 120 // meters
@@ -253,6 +255,71 @@ const waysDrivenLess = (route, relationMembers) => {
     return [...driven].filter(([id, { passes }]) => passes < (listed.get(id) ?? 0)).map(([, { piece }]) => piece)
 }
 
+// Is the text in the name, as whole words?
+const isInName = (text, name) => {
+    const [part, whole] = [text, name].map((value) => normalizeName(value, { lower: true, special: true, whitespace: true }))
+    return part !== "" && ` ${whole} `.includes(` ${part} `)
+}
+
+// A name that says where the route goes, whatever its other tags: "Bus 1: A => B".
+const NAMES_ENDS = /=>|->|→|⇒/
+
+// The route starts or ends at another stop than the relation did, and the tags
+// that describe its ends are as they were: from or to, and the name. Whether
+// they still fit is for the user to say: they are often not a stop's name
+// ("Downtown Seattle"), so they are not compared with the stop that was there.
+// Only where the new stop's name has all of from (or to) in it, as another bay
+// of the same station does, that end is taken to be described still.
+//
+// An end has moved when the stop there is new on the route, when the one that
+// was there is gone, or when the two ends have changed places. Not when both
+// are still on the route otherwise: many relations list their stops out of
+// order, and are put in order without the user having changed anything.
+// The stop position and the platform of one stop are the same end. Hidden
+// members are left out: the route cannot start or end at them.
+// -> a warning, or null
+const endTagsUnchanged = (route, collections, relationMembers, hiddenMembers) => {
+    const hidden = new Set(hiddenMembers.map(typedId))
+    const stopKeys = (members) => members.filter((member) => isStopRole(member.role) && !hidden.has(typedId(member))).map(typedId)
+    const before = stopKeys(relationMembers)
+    const now = stopKeys(route.members)
+    if (before.length === 0 || now.length === 0) return null
+
+    // a stop's elements: itself, and the other half of its pair
+    const elementsOf = (key) => collections.map((c) => [c.platform, c.stop].filter(Boolean)).filter((pair) => pair.some((element) => typedId(element) === key)).flat()
+    const isAmong = (key, keys) => keys.includes(key) || elementsOf(key).some((element) => keys.includes(typedId(element)))
+    const isSame = (key, other) => isAmong(key, [other])
+    // the first way tells a route that was turned round from stops listed backwards
+    const firstWay = (members) => baseWayId(members.find((member) => member.type === "way" && !isStopRole(member.role) && !hidden.has(typedId(member)))?.id)
+    const reversed = isSame(now[0], before.at(-1)) && isSame(now.at(-1), before[0]) && firstWay(route.members) !== firstWay(relationMembers)
+
+    const changes = route.tagChanges ?? {}
+    // the relation's own value of a tag that the user left alone, else null
+    const unchangedValue = (key) => (Object.hasOwn(changes, key) ? null : tagValue(route.tags, key))
+    const name = unchangedValue("name")
+    const hasEnds = ["from", "to"].some((key) => tagValue(route.tags, key) !== null || Object.hasOwn(changes, key))
+
+    const moved = []
+    const keys = []
+    for (const [index, verb, key] of [
+        [0, "starts", "from"],
+        [-1, "ends", "to"],
+    ]) {
+        const [stop, old] = [now.at(index), before.at(index)]
+        if (isSame(stop, old) || (!reversed && isAmong(stop, before) && isAmong(old, now))) continue
+
+        const stopName = elementsOf(stop).map((element) => element.tags?.name?.trim()).find(Boolean) ?? null
+        const value = unchangedValue(key)
+        if (value !== null && stopName !== null && isInName(value, stopName)) continue
+
+        moved.push(`${verb} at ${stopName === null ? "another stop" : `"${stopName}"`}`)
+        if (value !== null) keys.push(key)
+    }
+    if (moved.length > 0 && name !== null && (hasEnds || NAMES_ENDS.test(name))) keys.push("name")
+    if (keys.length === 0) return null
+    return warning(SEVERITY_LOW, WARNING_END_TAGS_UNCHANGED, `The route now ${moved.join(" and ")}. Check that these tags still fit: ${keys.join(", ")}`, keys)
+}
+
 // ways: Map of id -> way (the members); collections: the member stops;
 // relationMembers: the relation's current members; hiddenMembers: those of
 // them that were not loaded (see relationBuilder.keepHiddenMembers).
@@ -341,6 +408,12 @@ export const checkForIssues = (route, ways, endWayId, collections, relationMembe
 
     const removed = DESCRIPTIVE_KEYS.filter((key) => route.tagChanges?.[key] === null)
     if (removed.length > 0) warnings.push(warning(SEVERITY_LOW, WARNING_TAGS_REMOVED, `You removed tags that a route should have: ${removed.join(", ")}`, removed))
+
+    // Not while the route has errors: where it starts and ends is not settled.
+    if (warnings.every(({ severity }) => severity === SEVERITY_LOW)) {
+        const endTags = endTagsUnchanged(route, collections, relationMembers, hiddenMembers)
+        if (endTags) warnings.push(endTags)
+    }
 
     // Each member once, with its role, which the page shows with it.
     const hidden = new Map()

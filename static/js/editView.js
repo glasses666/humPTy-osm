@@ -13,6 +13,7 @@ import {
     SEVERITY_LOW,
     SEVERITY_UNCHANGED,
     WARNING_DOUBLED_BACK,
+    WARNING_END_TAGS_UNCHANGED,
     WARNING_WAYS_DRIVEN_LESS,
     WARNING_MEMBERS_NOT_LOADED,
     WARNING_RELATION_CHECK_ROUNDABOUT,
@@ -34,6 +35,7 @@ import { showMessage } from "./messageBox.js"
 import { downloadOsmChange } from "./oscDownload.js"
 import { refreshMapData, routeQueue } from "./queues.js"
 import { session } from "./session.js"
+import { editTag } from "./tagEditor.js"
 import { createElementFromHTML } from "./utils.js"
 import { currentView, switchView, takeSubmitWish } from "./views.js"
 
@@ -262,6 +264,10 @@ const processRouteWarnings = (data) => {
                 if (warning.at) showOnMap(warning.at, 19)
             }
 
+            editWarnings.appendChild(child)
+        } else if (warning.code === WARNING_END_TAGS_UNCHANGED) {
+            const child = warningCard(severityText, message, '<button class="btn primary btn-primary">Edit tags</button>')
+            child.querySelector("button.primary").onclick = () => editTag(warning.extra[0])
             editWarnings.appendChild(child)
         } else if (warning.code === WARNING_MEMBERS_NOT_LOADED) {
             // the members, each a link to it on OpenStreetMap with its role

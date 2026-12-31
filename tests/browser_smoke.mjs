@@ -9,7 +9,8 @@
 // the help button. Then it loads a relation, waits for the route to
 // be calculated, picks entry and exit for a stop in its popup and undoes that,
 // changes, adds and takes off a tag and undoes that, builds the .osc file with the export button of the edit view, then opens the
-// summary and builds it again there. This talks to
+// summary and builds it again there, and takes off the last stop, which gets a
+// notice about the tags of the route's ends. This talks to
 // real servers: the OpenStreetMap API, and for the map data the Postpass
 // server in config.js. It leaves "Download from" in Settings as a first-time
 // visitor finds it, which is Postpass, and checks that the data came from there.
@@ -559,6 +560,36 @@ if (state.canFinish) {
 
     const uploadLabel = await evaluate(`document.querySelector(".upload-label").innerText`)
     console.log(`     upload button: "${uploadLabel}"`)
+
+    // The last stop taken off: a notice about the tags of the route's ends, whose
+    // button opens the tag editor at the first of them. After the summary, which
+    // marks a stop that was taken off and put back.
+    await evaluate(`document.querySelector("#view-submit .btn-back").click()`)
+    await waitFor("edit view after the summary", visible("#view-edit"), 10000)
+    if (await evaluate(`(async () => { const { session } = await import("/static/js/session.js"); return Boolean(session.tags.to) && session.route.busStops.length > 2 })()`)) {
+        await evaluate(`(async () => {
+            const { session } = await import("/static/js/session.js")
+            const { stopEntry } = await import("/static/js/core/history.js")
+            const { collectionKey } = await import("/static/js/core/stops.js")
+            const key = collectionKey(session.route.busStops.at(-1))
+            session.commit(stopEntry("Remove the last stop", session.stops.find((c) => collectionKey(c) === key), false))
+        })()`)
+        const endTagsCard = `[...document.querySelectorAll("#edit-warnings .warning")].find((card) => card.innerText.includes("Check that these tags still fit"))`
+        await waitFor("notice about the tags of the route's ends", `Boolean(${endTagsCard})`, 60000)
+        console.log(`     ${await evaluate(`${endTagsCard}.querySelector(".warning-message").innerText`)}`)
+        await evaluate(`${endTagsCard}.querySelector("button").click()`)
+        const focusedTag = await evaluate(`document.activeElement.closest("#edit-tags tr")?.querySelector(".key").innerText ?? null`)
+        if (focusedTag !== "to") await fail(`the notice opens the tag editor at ${focusedTag}`)
+        if (screenshotPath) {
+            const shot = await send("Page.captureScreenshot", { format: "png" })
+            writeFileSync(screenshotPath.replace(/(\.\w+)?$/, "-end-tags$1"), Buffer.from(shot.result.data, "base64"))
+        }
+        await clickToggle()
+        await evaluate(`document.querySelector("#view-edit .btn-undo").click()`)
+        await waitFor("route calculated with the last stop back", `(async () => { const { route } = (await import("/static/js/session.js")).session; return Boolean(route) && route.relationCheck !== "pending" && !(${endTagsCard}) })()`, 60000)
+    } else {
+        console.log("     no tag to, or too few stops; the notice about the ends not exercised")
+    }
 } else {
     console.log("     route has blocking warnings; summary not exercised")
 }
