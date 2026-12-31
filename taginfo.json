@@ -101,6 +101,16 @@
       "description": "Shown for a route, and can be edited"
     },
     {
+      "key": "fixme",
+      "object_types": ["relation"],
+      "description": "Shown for a route, and can be edited"
+    },
+    {
+      "key": "note",
+      "object_types": ["relation"],
+      "description": "Shown for a route, and can be edited"
+    },
+    {
       "key": "name",
       "object_types": ["node", "way", "relation"],
       "description": "Shown for routes and stops, and can be edited on routes"
@@ -155,7 +165,12 @@
     {
       "key": "local_ref",
       "object_types": ["node", "way", "relation"],
-      "description": "Shown with a stop's name"
+      "description": "Shown with a stop's name, and used to tell which stop position belongs to which platform"
+    },
+    {
+      "key": "route_ref",
+      "object_types": ["node", "way", "relation"],
+      "description": "The lines that serve a stop, shown when it is pointed at"
     },
     {
       "key": "bus",
@@ -469,6 +484,26 @@
       "key": "except",
       "object_types": ["relation"],
       "description": "Restrictions that except buses are ignored for bus routes"
+    },
+    {
+      "key": "day_on",
+      "object_types": ["relation"],
+      "description": "Turn restrictions that hold at some times only are ignored"
+    },
+    {
+      "key": "day_off",
+      "object_types": ["relation"],
+      "description": "Turn restrictions that hold at some times only are ignored"
+    },
+    {
+      "key": "hour_on",
+      "object_types": ["relation"],
+      "description": "Turn restrictions that hold at some times only are ignored"
+    },
+    {
+      "key": "hour_off",
+      "object_types": ["relation"],
+      "description": "Turn restrictions that hold at some times only are ignored"
     }
   ]
 }

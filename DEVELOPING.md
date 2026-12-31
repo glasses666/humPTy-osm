@@ -85,14 +85,17 @@ The editor and its engine follow these lines:
 - **Do not create broken data.** A way is cut only where the route enters it, leaves it or turns
   round on it, and a roundabout also where other public transport routes enter and leave it: a
   PTv2 route then lists the part it drives, an older one all of it, as two branches with the role
-  `forward`. The other relations of a cut way are updated when they are of a kind
+  `forward`, or `backward` where the roundabout is drawn against the traffic, unless it had a role
+  there already. Where it is not clear which part a route drives, it keeps all of it, with a
+  warning for a PTv2 route. The other relations of a cut way are updated when they are of a kind
   the engine knows, and the upload is refused when they are not. Damage that is already in OpenStreetMap is
   left for the mapper to tidy in another editor.
 - **A route a bus would drive.** A way is driven twice in the same direction only to serve a
   stop, not to take in a way that was selected: such a way is reported as unused. Turn
   restrictions that hold for buses are read with the map. The route breaks one only to reach its
   end or a member stop, and says so in a warning. A warning also says when the route drives a way
-  out and back without reaching a stop in between.
+  out and back without reaching a stop in between. A route that drives a loop several times without
+  reaching a new stop is not supported: the repeat laps are left out, with a warning.
 - **Many kinds of route.** Left-hand traffic, `oneway=-1` and the direction tags of tram track,
   turning circles driven out and back, U-turns where the relation or the user says the route
   doubles back, roundtrips that start at one stop and end at another, and tram routes that run
@@ -118,6 +121,7 @@ What the engine does in each case is described in the code, next to the code tha
 | `static/js/engine/` | The engine. `engine.js` is the entry point |
 | `tests/` | Tests |
 | `docs/` | More for developers: testing, the engine, routes to try. Also the README's picture of the editor |
+| `taginfo.json` | The OpenStreetMap tags the editor reads and writes, for [taginfo](https://taginfo.openstreetmap.org/projects). Change it when the editor starts or stops using a tag |
 | `tools/serve.mjs` | A static file server for development |
 | `tools/check.mjs` | Checks of the source that the tests cannot make (see [docs/TESTING.md](docs/TESTING.md#the-check)) |
 | `tools/build-after-maps.mjs` | Writes the `*-after.osm` files of the test maps (see [docs/TESTING.md](docs/TESTING.md#test-maps)) |

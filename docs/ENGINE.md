@@ -1,7 +1,7 @@
 # The engine
 
-Everything that is not user interface is in [static/js/engine](../static/js/engine): about 6,000
-lines of JavaScript modules, about 85 kB compressed, and 30 kB more for the outlines of the
+Everything that is not user interface is in [static/js/engine](../static/js/engine): about 6,600
+lines of JavaScript modules, about 92 kB compressed, and 30 kB more for the outlines of the
 places that drive on the left. It has no dependencies: nearest-neighbour search, assignment,
 connected components and fuzzy name matching are small implementations of its own.
 
